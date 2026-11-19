@@ -1,6 +1,23 @@
-# PC Data Bridge — прототип надстройки Excel / PowerPoint (веб)
+# PC Data Bridge — надстройка Excel / PowerPoint для Project Controls
 
-По кнопке «Сдать отчет» → «Получить профиль» надстройка показывает ФИО и почту текущего пользователя.
+**Одна цифра везде:** база КСП в Excel-файле → метки `{{P101.Прогресс}}` в отчётах Excel и PowerPoint → «Обновить всё» → одинаковые цифры во всех документах, расхождения и ручные правки видны сразу.
+Без входа, без SharePoint, без ИТ — файл базы читается локально и никуда не отправляется.
+
+- Как оформить базу и пользоваться: [`docs/EXCEL_BASE.md`](docs/EXCEL_BASE.md)
+- Пример базы и шаблоны отчётов (выдуманные данные): `pilot/templates/`
+- Пилот в собственном тенанте Microsoft 365 со SharePoint: [`docs/PILOT_SETUP.md`](docs/PILOT_SETUP.md)
+- Идеи и план развития: [`docs/IDEAS.md`](docs/IDEAS.md)
+
+## Структура
+
+| Файл | Что это |
+|---|---|
+| `manifest.xml` | манифест надстройки (Excel + PowerPoint) |
+| `index.html`, `script.js`, `style.css` | панель надстройки |
+| `js/pc-xlsx.js` | чтение .xlsx/.csv без внешних библиотек |
+| `js/pc-core.js` | переменные, форматы, подстановка меток |
+| `tests/core.test.mjs` | тесты ядра: `node --test tests/core.test.mjs` |
+| `tools/make_samples.py` | генерация примера базы и шаблонов из `pilot/data/*.csv` |
 
 ## Как определяется пользователь
 

@@ -8,7 +8,7 @@
 
   <!-- Уникальный GUID надстройки -->
   <Id>b29e64e1-2374-4b47-975a-4b95cb181234</Id>
-  <Version>1.0.0.1</Version>
+  <Version>1.0.0.2</Version>
   <ProviderName>Project Controls</ProviderName>
   <DefaultLocale>ru-RU</DefaultLocale>
   <DisplayName DefaultValue="PC Data Bridge" />

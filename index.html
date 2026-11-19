@@ -3,62 +3,78 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Project Controls Add-in Test</title>
+    <title>PC Data Bridge</title>
     <link rel="stylesheet" href="style.css">
-    <!-- Скрипт инициализации Office.js -->
     <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
     <!-- MSAL (локальная копия @azure/msal-browser 4.12.0) — нужна только для входа через Entra ID (NAA) -->
     <script src="lib/msal-browser.min.js"></script>
+    <script src="js/pc-xlsx.js"></script>
+    <script src="js/pc-core.js"></script>
 </head>
 <body>
     <div class="container">
         <header>
             <h3>Project Controls</h3>
-            <span class="badge">PoC Test</span>
+            <span class="badge">Пилот</span>
         </header>
 
-        <main>
-            <p class="description">Проверка среды выполнения и контекста учетной записи:</p>
+        <!-- 1. База -->
+        <section class="card">
+            <h4>1. База данных (Excel)</h4>
+            <div id="baseInfo" class="muted">База не загружена.</div>
+            <label class="btn-primary file-btn">
+                Загрузить файл базы (.xlsx, .csv)
+                <input id="baseFile" type="file" accept=".xlsx,.xlsm,.csv" hidden>
+            </label>
+            <div class="hint">Файл читается только на этом компьютере и никуда не отправляется.</div>
+        </section>
 
-            <button id="btnCheckProfile" class="btn-primary">Получить профиль</button>
-
-            <div id="outputCard" class="card hidden">
-                <div class="field">
-                    <label>ФИО:</label>
-                    <div id="userName" class="value">—</div>
-                </div>
-                <div class="field">
-                    <label>Почта:</label>
-                    <div id="userEmail" class="value">—</div>
-                </div>
-                <div class="field">
-                    <label>Источник:</label>
-                    <div id="userSource" class="value">—</div>
-                </div>
-                <div class="field">
-                    <label>Хост / платформа:</label>
-                    <div id="userPlatform" class="value">—</div>
-                </div>
-                <div class="field">
-                    <label>Диагностика:</label>
-                    <div id="diagLog" class="value code-block">—</div>
-                </div>
+        <!-- 2. Переменные -->
+        <section class="card">
+            <h4>2. Вставить метку</h4>
+            <input id="varSearch" type="search" placeholder="Поиск: P101, Прогресс, KspTasks…" autocomplete="off">
+            <ul id="varList" class="var-list"></ul>
+            <div class="row">
+                <button id="btnInsert" class="btn-secondary" disabled>Вставить метку</button>
+                <button id="btnCopy" class="btn-secondary" disabled>Копировать</button>
             </div>
+            <div class="hint">Метку можно и просто напечатать: <code>{{P101.Прогресс}}</code>.
+                Формат: <code>{{ключ|0.0}}</code>, <code>{{ключ|дата}}</code>.</div>
+        </section>
 
-            <div id="manualForm" class="card hidden">
-                <div class="field">
-                    <label for="manualName">ФИО:</label>
-                    <input id="manualName" type="text" autocomplete="name">
-                </div>
-                <div class="field">
-                    <label for="manualEmail">Почта:</label>
-                    <input id="manualEmail" type="email" autocomplete="email">
-                </div>
+        <!-- 3. Документ -->
+        <section class="card">
+            <h4>3. Метки в документе</h4>
+            <div class="row">
+                <button id="btnCheck" class="btn-secondary">Проверить</button>
+                <button id="btnUpdate" class="btn-primary">Обновить всё</button>
+            </div>
+            <label class="check"><input id="chkForce" type="checkbox"> перезаписать ручные правки</label>
+            <div id="docSummary" class="summary"></div>
+            <ul id="bindingList" class="binding-list"></ul>
+            <button id="btnFreeze" class="btn-danger">Зафиксировать срез</button>
+            <div class="hint">Срез: значения остаются, связи с базой удаляются — документ больше не обновится.</div>
+        </section>
+
+        <!-- 4. Профиль -->
+        <details class="card">
+            <summary>Профиль: <span id="profileShort">не определён</span></summary>
+            <button id="btnCheckProfile" class="btn-secondary">Определить меня</button>
+            <div id="outputCard" class="hidden">
+                <div class="field"><label>ФИО:</label><div id="userName" class="value">—</div></div>
+                <div class="field"><label>Почта:</label><div id="userEmail" class="value">—</div></div>
+                <div class="field"><label>Источник:</label><div id="userSource" class="value">—</div></div>
+                <div class="field"><label>Хост / платформа:</label><div id="userPlatform" class="value">—</div></div>
+                <div class="field"><label>Диагностика:</label><div id="diagLog" class="value code-block">—</div></div>
+            </div>
+            <div id="manualForm" class="hidden">
+                <div class="field"><label for="manualName">ФИО:</label><input id="manualName" type="text" autocomplete="name"></div>
+                <div class="field"><label for="manualEmail">Почта:</label><input id="manualEmail" type="email" autocomplete="email"></div>
                 <button id="btnSaveManual" class="btn-primary">Сохранить</button>
             </div>
+        </details>
 
-            <div id="statusMessage" class="status"></div>
-        </main>
+        <div id="statusMessage" class="status"></div>
     </div>
 
     <script src="script.js"></script>
