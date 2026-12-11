@@ -4,7 +4,7 @@
 Без входа, без SharePoint, без ИТ — файл базы читается локально и никуда не отправляется.
 
 - Как оформить базу и пользоваться: [`docs/EXCEL_BASE.md`](docs/EXCEL_BASE.md)
-- Пример базы и шаблоны отчётов (выдуманные данные): `pilot/templates/`
+- Пример базы и шаблоны отчётов (выдуманные данные): `pilot/templates/`. Та же база загружается кнопкой «Демо-база»
 - Пилот в собственном тенанте Microsoft 365 со SharePoint: [`docs/PILOT_SETUP.md`](docs/PILOT_SETUP.md)
 - Идеи и план развития: [`docs/IDEAS.md`](docs/IDEAS.md)
 
@@ -15,7 +15,8 @@
 | `manifest.xml` | манифест надстройки (Excel + PowerPoint) |
 | `index.html`, `script.js`, `style.css` | панель надстройки |
 | `js/pc-xlsx.js` | чтение .xlsx/.csv без внешних библиотек |
-| `js/pc-core.js` | переменные, форматы, подстановка меток |
+| `js/pc-core.js` | переменные, ряды по датам (прогресс, физобъёмы), форматы, подстановка меток |
+| `lib/pptxgen.bundle.js` | PptxGenJS 4.0.1 (MIT) — слайды с диаграммами для PowerPoint, грузится только при вставке графика |
 | `tests/core.test.mjs` | тесты ядра: `node --test tests/core.test.mjs` |
 | `tools/make_samples.py` | генерация примера базы и шаблонов из `pilot/data/*.csv` |
 

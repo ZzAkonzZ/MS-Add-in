@@ -10,6 +10,7 @@
     <script src="lib/msal-browser.min.js"></script>
     <script src="js/pc-xlsx.js"></script>
     <script src="js/pc-core.js"></script>
+    <!-- lib/pptxgen.bundle.js (PptxGenJS 4.0.1, MIT) подгружается только при вставке графика в PowerPoint -->
 </head>
 <body>
     <div class="container">
@@ -26,13 +27,18 @@
                 Загрузить файл базы (.xlsx, .csv)
                 <input id="baseFile" type="file" accept=".xlsx,.xlsm,.csv" hidden>
             </label>
-            <div class="hint">Файл читается только на этом компьютере и никуда не отправляется.</div>
+            <div class="row">
+                <button id="btnDemoBase" class="btn-secondary">Демо-база</button>
+                <button id="btnClearBase" class="btn-secondary">Очистить</button>
+            </div>
+            <div class="hint">Файл читается только на этом компьютере и никуда не отправляется.
+                Демо-база — выдуманные данные КСП для показа. База запоминается в этом браузере и остаётся после перезапуска, пока вы её не очистите.</div>
         </section>
 
         <!-- 2. Переменные -->
         <section class="card">
             <h4>2. Вставить метку</h4>
-            <input id="varSearch" type="search" placeholder="Поиск: P101, Прогресс, KspTasks…" autocomplete="off">
+            <input id="varSearch" type="search" placeholder="Поиск: KQ-29, Actual, P101, Прогресс…" autocomplete="off">
             <ul id="varList" class="var-list"></ul>
             <div class="row">
                 <button id="btnInsert" class="btn-secondary" disabled>Вставить метку</button>
@@ -56,7 +62,18 @@
             <div class="hint">Срез: значения остаются, связи с базой удаляются — документ больше не обновится.</div>
         </section>
 
-        <!-- 4. Профиль -->
+        <!-- 4. Графики -->
+        <section id="chartCard" class="card hidden">
+            <h4>4. Вставить график</h4>
+            <select id="chartSeries"></select>
+            <div id="chartMeasures" class="measures"></div>
+            <input id="chartTitle" type="text" class="text-input" placeholder="Заголовок графика">
+            <button id="btnChart" class="btn-primary">Вставить график</button>
+            <div class="hint">PowerPoint: новый слайд с диаграммой после текущего (данные диаграммы можно открыть и поправить).
+                Excel: новый лист с таблицей и диаграммой. «Обновить всё» перестраивает графики по новой базе.</div>
+        </section>
+
+        <!-- 5. Профиль -->
         <details class="card">
             <summary>Профиль: <span id="profileShort">не определён</span></summary>
             <button id="btnCheckProfile" class="btn-secondary">Определить меня</button>

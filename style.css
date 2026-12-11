@@ -72,6 +72,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .btn-danger { background-color: #fde7e9; color: #a4262c; }
 .btn-danger.confirm { background-color: #a4262c; color: #fff; }
 
+select, .text-input,
 input[type="search"], .field input {
     width: 100%;
     padding: 6px 8px;
@@ -135,3 +136,5 @@ input[type="search"], .field input {
 .status.ok { color: #107c10; }
 .status.info { color: #605e5c; }
 .status.warn { color: #a4262c; }
+
+.measures { display: flex; flex-wrap: wrap; gap: 4px 12px; }

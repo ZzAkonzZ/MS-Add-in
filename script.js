@@ -15,7 +15,9 @@ const PROFILE_KEY = "pcDataBridge.profile";
 const SETTINGS_BINDINGS = "pcBindings";
 const SETTINGS_SOURCE = "pcSource";
 const SETTINGS_SNAPSHOT = "pcSnapshot";
+const SETTINGS_CHARTS = "pcCharts";
 const MAX_LIST = 150;
+const DEMO_BASE_URL = "pilot/templates/KSP_base_sample.xlsx";
 
 const S = {
     host: null,
@@ -34,6 +36,10 @@ Office.onReady(async (info) => {
     renderProfileShort();
 
     $("baseFile").onchange = onBaseFileChosen;
+    $("btnDemoBase").onclick = loadDemoBase;
+    $("btnClearBase").onclick = onClearBase;
+    $("chartSeries").onchange = onChartSeriesChange;
+    $("btnChart").onclick = insertChart;
     $("varSearch").oninput = renderVarList;
     $("btnInsert").onclick = insertSelectedKey;
     $("btnCopy").onclick = copySelectedKey;
@@ -57,8 +63,9 @@ Office.onReady(async (info) => {
     }
     renderBaseInfo();
     renderVarList();
+    renderChartSeries();
     // Автопроверка при открытии — только если в документе уже есть метки (без побочных изменений в пустых документах)
-    if (supported && readBindings().length) runDocument(false).catch(() => {});
+    if (supported && (readBindings().length || readCharts().length)) runDocument(false).catch(() => {});
 });
 
 /* =====================================================================
@@ -83,6 +90,15 @@ const BaseStore = {
             tx.onerror = () => reject(tx.error);
         });
     },
+    async clear() {
+        const db = await this._db();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction("kv", "readwrite");
+            tx.objectStore("kv").delete("base");
+            tx.oncomplete = resolve;
+            tx.onerror = () => reject(tx.error);
+        });
+    },
     async load() {
         const db = await this._db();
         return new Promise((resolve, reject) => {
@@ -97,50 +113,90 @@ async function onBaseFileChosen(ev) {
     const file = ev.target.files && ev.target.files[0];
     ev.target.value = "";
     if (!file) return;
-    showStatus(`Читаю ${file.name}…`, "info");
+    await loadBase(file.name, await file.arrayBuffer(), file.lastModified);
+}
+
+/** Демо-база: учебный файл с выдуманными данными, лежит рядом с надстройкой. */
+async function loadDemoBase() {
     try {
-        const book = await PCXlsx.readFile(file.name, await file.arrayBuffer());
-        const built = PC.buildVariables(book, file.name);
+        showStatus("Загружаю демо-базу…", "info");
+        const res = await fetch(DEMO_BASE_URL, { cache: "no-cache" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        await loadBase("KSP_base_sample.xlsx (демо)", await res.arrayBuffer(), null);
+    } catch (e) {
+        showStatus(`Демо-база недоступна: ${e.message || e}. Загрузите файл вручную.`, "warn");
+    }
+}
+
+async function loadBase(fileName, buffer, modified) {
+    showStatus(`Читаю ${fileName}…`, "info");
+    try {
+        const book = await PCXlsx.readFile(fileName.replace(/ \(демо\)$/, ""), buffer);
+        const built = PC.buildVariables(book, fileName);
         if (!built.count) throw new Error("В файле не найдено переменных. Проверьте формат базы (см. docs/EXCEL_BASE.md).");
         const record = {
-            fileName: file.name,
-            fileModified: file.lastModified,
+            fileName,
+            fileModified: modified,
             loadedAt: new Date().toISOString(),
             loadedBy: profileName(),
             tables: built.tables,
             entries: Array.from(built.vars.entries()),
+            series: built.series,
+            reportDate: built.reportDate,
         };
         applyBase(record, true);
-        try {
-            await BaseStore.save(record);
-        } catch (e) {
-            showStatus("База загружена, но не сохранена в браузере — после перезапуска загрузите файл снова.", "warn");
-        }
+        let saved = true;
+        try { await BaseStore.save(record); } catch (e) { saved = false; }
         renderBaseInfo();
         renderVarList();
-        showStatus(`База загружена: ${built.count} переменных. Нажмите «Проверить», чтобы увидеть расхождения.`, "ok");
+        renderChartSeries();
+        showStatus(saved
+            ? `База загружена и сохранена в этом браузере: ${built.count} переменных, рядов: ${built.series.length}.`
+            : "База загружена, но браузер не дал её сохранить — после перезапуска загрузите файл снова.", saved ? "ok" : "warn");
     } catch (e) {
         showStatus(`Не удалось прочитать файл: ${e.message || e}`, "warn");
     }
 }
 
+let clearArmed = null;
+async function onClearBase() {
+    const btn = $("btnClearBase");
+    if (!clearArmed) {
+        btn.textContent = "Точно удалить?";
+        clearArmed = setTimeout(() => { clearArmed = null; btn.textContent = "Очистить"; }, 4000);
+        return;
+    }
+    clearTimeout(clearArmed);
+    clearArmed = null;
+    btn.textContent = "Очистить";
+    try { await BaseStore.clear(); } catch (e) { /* нечего удалять */ }
+    S.base = null;
+    S.lookup = null;
+    S.selectedKey = null;
+    renderBaseInfo();
+    renderVarList();
+    renderChartSeries();
+    showStatus("База удалена из браузера. Метки и графики в документах остались как есть.", "ok");
+}
+
 function applyBase(record, fresh) {
     const vars = new Map(record.entries);
     S.base = { ...record, vars, count: vars.size };
-    S.lookup = PC.makeLookup(vars);
+    S.lookup = PC.makeLookup(vars, record.series || []);
     if (!fresh) S.selectedKey = null;
 }
 
 function renderBaseInfo() {
     const el = $("baseInfo");
     if (!S.base) { el.textContent = "База не загружена."; return; }
-    const tables = (S.base.tables || []).map((t) => `${t.sheet} (${t.rows})`).join(", ");
+    const tables = (S.base.tables || []).map((t) => `${t.sheet} (${t.kind === "series" ? `рядов: ${t.rows}` : t.rows})`).join(", ");
     el.innerHTML = "";
     el.append(
         line(`📄 ${S.base.fileName}`),
         line(`Переменных: ${S.base.count}${tables ? ` · таблицы: ${tables}` : ""}`),
         line(`Загружена: ${fmtDateTime(S.base.loadedAt)}${S.base.loadedBy ? ` · ${S.base.loadedBy}` : ""}`),
     );
+    if (S.base.reportDate) el.append(line(`Отчётная дата: ${fmtSerial(S.base.reportDate)} · рядов (прогресс, физобъёмы): ${(S.base.series || []).length}`));
 }
 
 /* =====================================================================
@@ -272,26 +328,30 @@ async function runDocument(write) {
         }
 
         const alive = bindings.filter((b) => b.status !== "broken");
-        const removed = bindings.length - alive.length;
+        let removed = bindings.length - alive.length;
         saveBindings(alive);
-        if (write && written && S.base) {
+        const charts = await processCharts(adapter, write);
+        removed += charts.removed || 0;
+        if (write && (written || charts.written) && S.base) {
             Office.context.document.settings.set(SETTINGS_SOURCE, {
                 fileName: S.base.fileName, loadedAt: S.base.loadedAt, updatedAt: now, updatedBy: profileName(),
             });
         }
         await saveSettings();
 
-        renderBindings(alive);
-        const counts = countBy(alive, (b) => b.status);
+        const all = alive.concat(charts.list);
+        renderBindings(all);
+        const counts = countBy(all, (b) => b.status);
         const parts = [];
         if (added) parts.push(`найдено новых меток: ${added}`);
-        if (write) parts.push(`обновлено: ${written}`);
+        if (write) parts.push(`обновлено меток: ${written}`);
+        if (write && charts.list.length) parts.push(`графиков: ${charts.written}`);
         if (removed) parts.push(`удалено связей с пропавшими местами: ${removed}`);
         if (counts.manual) parts.push(`ручных правок: ${counts.manual}${write && !force ? " (не тронуты)" : ""}`);
         if (counts.missing) parts.push(`нет в базе: ${counts.missing}`);
         if (counts.stale && !write) parts.push(`устарели: ${counts.stale} — нажмите «Обновить всё»`);
         const bad = (counts.manual || 0) + (counts.missing || 0) + (counts.stale || 0) + (counts.nobase || 0);
-        const summary = parts.length ? capitalize(parts.join(" · ")) : (alive.length ? "Все метки совпадают с базой." : "В документе нет меток.");
+        const summary = parts.length ? capitalize(parts.join(" · ")) : (all.length ? "Все метки и графики совпадают с базой." : "В документе нет меток.");
         showStatus(note + summary, bad || note ? "warn" : "ok");
     } catch (e) {
         console.error(e);
@@ -359,7 +419,8 @@ function renderBindings(list) {
         body.append(span("var-key", b.template), document.createElement("br"), span("b-where", `${b.where || ""} · ${st.label}`));
         const detail = [];
         if (b.status === "manual") detail.push(`в документе: «${short(b.current)}», надстройка писала: «${short(b.last)}»`);
-        if (b.status === "stale") detail.push(`в документе: «${short(b.current)}» → в базе: «${short(b.baseText)}»`);
+        if (b.status === "stale" && b.kind === "chart") detail.push(b.baseText);
+        else if (b.status === "stale") detail.push(`в документе: «${short(b.current)}» → в базе: «${short(b.baseText)}»`);
         if (b.status === "missing") detail.push(`нет в базе: ${b.missing.join(", ")}`);
         if (b.by || b.at) detail.push(`обновил: ${b.by || "—"}, ${b.at ? fmtDateTime(b.at) : ""}`);
         if (detail.length) body.append(document.createElement("br"), span("b-detail", detail.join(" · ")));
@@ -391,10 +452,12 @@ async function onFreezeClick() {
         Office.context.document.settings.set(SETTINGS_SNAPSHOT, {
             at: new Date().toISOString(), by: profileName(), source, frozenBindings: bindings.length,
         });
+        const charts = readCharts();
         saveBindings([]);
+        saveCharts([]);
         await saveSettings();
         renderBindings([]);
-        showStatus(`Срез зафиксирован: ${bindings.length} меток превращены в обычные значения.`, "ok");
+        showStatus(`Срез зафиксирован: ${bindings.length} меток и ${charts.length} графиков больше не обновляются.`, "ok");
     } catch (e) {
         showStatus(`Не удалось зафиксировать: ${e.message || e}`, "warn");
     }
@@ -519,7 +582,65 @@ const ExcelAdapter = {
         return list.length;
     },
 
+    async chartsLocate(charts) {
+        await Excel.run(async (context) => {
+            const refs = charts.map((c) => {
+                const ws = context.workbook.worksheets.getItemOrNullObject(c.sheet || "");
+                ws.load("name");
+                return { c, ws };
+            });
+            await context.sync();
+            for (const { c, ws } of refs) {
+                c.exists = !ws.isNullObject;
+                c.where = `лист «${c.sheet}»`;
+            }
+        });
+    },
+
+    async insertChart(c, payload) {
+        if (!Office.context.requirements.isSetSupported("ExcelApi", "1.7")) throw new Error("Нужен Excel с ExcelApi 1.7+");
+        await Excel.run(async (context) => {
+            const sheets = context.workbook.worksheets;
+            sheets.load("items/name");
+            await context.sync();
+            const short = c.seriesKey.split(".").slice(-1)[0];
+            const name = excelSheetName(`График ${short}`, new Set(sheets.items.map((s) => s.name.toLowerCase())));
+            const ws = sheets.add(name);
+            const range = await excelWriteChartData(context, ws, payload);
+            const chart = ws.charts.add(Excel.ChartType.line, range, Excel.ChartSeriesBy.columns);
+            chart.name = `PC_C_${c.id}`;
+            chart.title.text = payload.title;
+            chart.legend.position = Excel.ChartLegendPosition.bottom;
+            chart.setPosition("G2", "U26");
+            ws.activate();
+            await context.sync();
+            c.sheet = name;
+            c.chartName = chart.name;
+        });
+    },
+
+    async updateChart(c, payload) {
+        await Excel.run(async (context) => {
+            const ws = context.workbook.worksheets.getItem(c.sheet);
+            const range = await excelWriteChartData(context, ws, payload);
+            const chart = ws.charts.getItemOrNullObject(c.chartName);
+            await context.sync();
+            if (!chart.isNullObject) {
+                chart.setData(range, Excel.ChartSeriesBy.columns);
+                chart.title.text = payload.title;
+            }
+            await context.sync();
+        });
+    },
+
     async select(b) {
+        if (b.kind === "chart") {
+            await Excel.run(async (context) => {
+                context.workbook.worksheets.getItem(b.sheet).activate();
+                await context.sync();
+            });
+            return;
+        }
         await Excel.run(async (context) => {
             const rng = context.workbook.names.getItem(b.name).getRange();
             rng.worksheet.activate();
@@ -627,11 +748,38 @@ const PptAdapter = {
         return list.length;
     },
 
+    async chartsLocate(charts) {
+        await PowerPoint.run(async (context) => {
+            const slides = context.presentation.slides;
+            slides.load("items/id");
+            await context.sync();
+            const no = new Map(slides.items.map((s, i) => [s.id, i + 1]));
+            for (const c of charts) {
+                c.exists = no.has(c.slideId);
+                c.where = `слайд ${no.get(c.slideId) || "?"}`;
+            }
+        });
+    },
+
+    async insertChart(c, payload) {
+        if (!Office.context.requirements.isSetSupported("PowerPointApi", "1.2")) throw new Error("Нужен PowerPoint с PowerPointApi 1.2+");
+        c.slideId = await pptInsertSlide(await buildChartSlide(payload), null);
+    },
+
+    async updateChart(c, payload) {
+        const fresh = await pptInsertSlide(await buildChartSlide(payload), c.slideId);
+        await PowerPoint.run(async (context) => {
+            context.presentation.slides.getItem(c.slideId).delete();
+            await context.sync();
+        });
+        c.slideId = fresh;
+    },
+
     async select(b) {
         if (!Office.context.requirements.isSetSupported("PowerPointApi", "1.5")) throw new Error("переход к фигуре требует PowerPointApi 1.5");
         await PowerPoint.run(async (context) => {
             context.presentation.setSelectedSlides([b.slideId]);
-            context.presentation.slides.getItem(b.slideId).setSelectedShapes([b.shapeId]);
+            if (b.kind !== "chart") context.presentation.slides.getItem(b.slideId).setSelectedShapes([b.shapeId]);
             await context.sync();
         });
     },
@@ -667,7 +815,247 @@ async function loadTexts(context, shapes) {
 }
 
 /* =====================================================================
- * 4. Профиль (кто вставил / обновил)
+ * 4. Графики по рядам (прогресс, физобъёмы)
+ *   PowerPoint: отдельный слайд с «родной» диаграммой (PptxGenJS → insertSlidesFromBase64).
+ *               При обновлении слайд заменяется новым на том же месте.
+ *   Excel: лист с таблицей данных и диаграммой; при обновлении перезаписываются данные.
+ * ===================================================================== */
+const MEASURE_COLORS = [
+    [/early|ранн/i, "0078D4"], [/late|поздн/i, "8A8886"], [/forecast|прогноз/i, "CA5010"],
+    [/actual|факт/i, "107C10"], [/plan|план/i, "0078D4"],
+];
+const FALLBACK_COLORS = ["5C2E91", "008575", "C239B3", "986F0B"];
+
+function seriesByKey(key) {
+    if (!S.base || !S.base.series) return null;
+    return S.base.series.find((s) => s.key.toLowerCase() === String(key).toLowerCase()) || null;
+}
+
+function seriesLabel(s) {
+    const name = s.attrs["Наименование"] || s.attrs["Name"] || "";
+    const uom = s.attrs["Ед"] || s.attrs["UoM"] || "";
+    return [s.key, name, uom && `(${uom})`].filter(Boolean).join(" ");
+}
+
+function renderChartSeries() {
+    const sel = $("chartSeries");
+    const prev = sel.value;
+    sel.innerHTML = "";
+    const list = (S.base && S.base.series) || [];
+    $("chartCard").classList.toggle("hidden", !list.length);
+    for (const s of list) {
+        const o = document.createElement("option");
+        o.value = s.key;
+        o.textContent = seriesLabel(s);
+        sel.append(o);
+    }
+    if (list.some((s) => s.key === prev)) sel.value = prev;
+    onChartSeriesChange();
+}
+
+function onChartSeriesChange() {
+    const box = $("chartMeasures");
+    box.innerHTML = "";
+    const s = seriesByKey($("chartSeries").value);
+    if (!s) return;
+    const r = PC.roles(s);
+    for (const m of s.measures) {
+        const label = document.createElement("label");
+        label.className = "check";
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.value = m;
+        cb.checked = [r.plan, r.actual, r.forecast].includes(m);
+        label.append(cb, document.createTextNode(` ${m}`));
+        box.append(label);
+    }
+    const name = s.attrs["Наименование"] || s.key;
+    const uom = s.attrs["Ед"] ? `, ${s.attrs["Ед"]}` : "";
+    $("chartTitle").value = s.measures.some((m) => /%/.test(s.z[m] || "")) ? `${name}: прогресс, накопительно` : `${name}${uom}, накопительно`;
+}
+
+function colorFor(measure, i) {
+    const hit = MEASURE_COLORS.find(([re]) => re.test(measure));
+    return hit ? hit[1] : FALLBACK_COLORS[i % FALLBACK_COLORS.length];
+}
+
+/** Всё, что нужно для построения графика; hash — чтобы понять, изменились ли данные. */
+function chartPayload(c, series) {
+    const measures = c.measures.filter((m) => series.measures.includes(m));
+    const data = PC.chartData(series, measures);
+    const z = series.z[measures[0]] || "General";
+    const hash = hashText(JSON.stringify([c.title, data.labels, data.series]));
+    return { title: c.title, data, z, hash, reportDate: S.base.reportDate };
+}
+
+function hashText(s) {
+    let h = 5381;
+    for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+    return (h >>> 0).toString(36);
+}
+
+async function insertChart() {
+    const adapter = getAdapter();
+    if (!adapter) return;
+    const series = seriesByKey($("chartSeries").value);
+    if (!series) { showStatus("Сначала загрузите базу с рядами (лист с колонкой «Дата»).", "warn"); return; }
+    const measures = [...$("chartMeasures").querySelectorAll("input:checked")].map((i) => i.value);
+    if (!measures.length) { showStatus("Отметьте хотя бы одну меру.", "warn"); return; }
+    const c = { id: newId(), kind: "chart", seriesKey: series.key, measures, title: $("chartTitle").value.trim() || series.key };
+    showStatus("Строю график…", "info");
+    try {
+        const payload = chartPayload(c, series);
+        await adapter.insertChart(c, payload);
+        c.last = payload.hash;
+        c.at = new Date().toISOString();
+        c.by = profileName();
+        saveCharts([...readCharts(), c]);
+        await saveSettings();
+        await runDocument(false);
+        showStatus(`График «${c.title}» вставлен. «Обновить всё» перестроит его по новой базе.`, "ok");
+    } catch (e) {
+        console.error(e);
+        showStatus(`Не удалось вставить график: ${e.message || e}`, "warn");
+    }
+}
+
+/** Проверка/обновление графиков документа (вызывается из runDocument). */
+async function processCharts(adapter, write) {
+    const charts = readCharts();
+    if (!charts.length) return { list: [], written: 0 };
+    await adapter.chartsLocate(charts);
+    let written = 0;
+    for (const c of charts) {
+        c.template = `📈 ${c.title}`;
+        if (c.exists === false) { c.status = "broken"; continue; }
+        if (!S.base) { c.status = "nobase"; continue; }
+        const series = seriesByKey(c.seriesKey);
+        if (!series) { c.status = "missing"; c.missing = [c.seriesKey]; continue; }
+        const payload = chartPayload(c, series);
+        c.status = payload.hash === c.last ? "ok" : "stale";
+        if (c.status === "stale") c.baseText = "данные в базе изменились";
+        if (write && c.status === "stale") {
+            await adapter.updateChart(c, payload);
+            c.last = payload.hash;
+            c.at = new Date().toISOString();
+            c.by = profileName();
+            c.status = "ok";
+            written++;
+        }
+    }
+    const alive = charts.filter((c) => c.status !== "broken");
+    saveCharts(alive);
+    return { list: alive, written, removed: charts.length - alive.length };
+}
+
+function readCharts() {
+    const raw = Office.context.document.settings.get(SETTINGS_CHARTS);
+    return Array.isArray(raw) ? raw.map((c) => ({ ...c })) : [];
+}
+
+function saveCharts(list) {
+    const clean = list.map(({ id, kind, seriesKey, measures, title, slideId, sheet, chartName, last, by, at }) =>
+        ({ id, kind, seriesKey, measures, title, slideId, sheet, chartName, last, by, at }));
+    Office.context.document.settings.set(SETTINGS_CHARTS, clean);
+}
+
+/* ---------- PowerPoint: слайд с диаграммой ---------- */
+function loadScript(src) {
+    return new Promise((resolve, reject) => {
+        const s = document.createElement("script");
+        s.src = src;
+        s.onload = resolve;
+        s.onerror = () => reject(new Error(`не удалось загрузить ${src}`));
+        document.head.append(s);
+    });
+}
+
+async function buildChartSlide(payload) {
+    if (!window.PptxGenJS) await loadScript("lib/pptxgen.bundle.js");
+    const pptx = new window.PptxGenJS();
+    pptx.layout = "LAYOUT_WIDE"; // 13,33 × 7,5 дюйма — стандартный 16:9
+    const slide = pptx.addSlide();
+    slide.addText(payload.title, { x: 0.5, y: 0.3, w: 12.33, h: 0.8, fontSize: 26, bold: true, color: "201F1E" });
+    const { series } = payload.data;
+    const labels = payload.data.labels.map((l) => l.replace(/^(\d\d\.\d\d\.)\d\d(\d\d)$/, "$1$2")); // 05.01.26
+    const percent = /%/.test(payload.z);
+    slide.addChart(pptx.ChartType.line, series.map((s) => ({ name: s.name, labels, values: s.values })), {
+        x: 0.5, y: 1.2, w: 12.33, h: 5.5,
+        chartColors: series.map((s, i) => colorFor(s.name, i)),
+        lineDataSymbol: "none",
+        lineSize: 2,
+        showLegend: true, legendPos: "b", legendFontSize: 12,
+        catAxisLabelFontSize: 10, valAxisLabelFontSize: 10,
+        catAxisLabelFrequency: Math.max(1, Math.ceil(labels.length / 12)),
+        valAxisLabelFormatCode: percent ? "0%" : "#,##0",
+        valGridLine: { color: "E1DFDD", size: 0.5 },
+    });
+    const parts = [`Источник: ${S.base.fileName}`];
+    if (payload.reportDate) parts.push(`данные на ${fmtSerial(payload.reportDate)}`);
+    parts.push(`обновлено ${fmtDateTime(new Date().toISOString())}`);
+    slide.addText(parts.join(" · "), { x: 0.5, y: 6.85, w: 12.33, h: 0.4, fontSize: 10, color: "605E5C" });
+    return pptx.write({ outputType: "base64" });
+}
+
+/** Вставляет слайд(ы) из base64 после afterSlideId и возвращает id нового слайда. */
+async function pptInsertSlide(b64, afterSlideId) {
+    return PowerPoint.run(async (context) => {
+        const slides = context.presentation.slides;
+        slides.load("items/id");
+        await context.sync();
+        const before = new Set(slides.items.map((s) => s.id));
+        let target = afterSlideId || null;
+        if (!target && Office.context.requirements.isSetSupported("PowerPointApi", "1.5")) {
+            const sel = context.presentation.getSelectedSlides();
+            sel.load("items/id");
+            await context.sync();
+            if (sel.items.length) target = sel.items[sel.items.length - 1].id;
+        }
+        if (!target && slides.items.length) target = slides.items[slides.items.length - 1].id;
+        const options = { formatting: PowerPoint.InsertSlideFormatting.useDestinationTheme };
+        if (target) options.targetSlideId = target;
+        context.presentation.insertSlidesFromBase64(b64, options);
+        await context.sync();
+        const after = context.presentation.slides;
+        after.load("items/id");
+        await context.sync();
+        const fresh = after.items.find((s) => !before.has(s.id));
+        if (!fresh) throw new Error("слайд не появился");
+        return fresh.id;
+    });
+}
+
+/* ---------- Excel: лист с данными и диаграммой ---------- */
+function chartTableValues(payload) {
+    const { labels, series } = payload.data;
+    const rows = [["", ...series.map((s) => s.name)]];
+    labels.forEach((l, i) => rows.push([l, ...series.map((s) => (s.values[i] === null ? "" : s.values[i]))]));
+    return rows;
+}
+
+async function excelWriteChartData(context, ws, payload) {
+    ws.getRange().clear();
+    const rows = chartTableValues(payload);
+    const range = ws.getRangeByIndexes(0, 0, rows.length, rows[0].length);
+    ws.getRangeByIndexes(0, 0, rows.length, 1).numberFormat = rows.map(() => ["@"]);
+    if (rows.length > 1 && rows[0].length > 1) {
+        const z = PC.excelNumberFormat({ t: "n", z: payload.z }) || "General";
+        ws.getRangeByIndexes(1, 1, rows.length - 1, rows[0].length - 1).numberFormat = rows.slice(1).map((r) => r.slice(1).map(() => z));
+    }
+    range.values = rows;
+    ws.getRangeByIndexes(0, 0, 1, rows[0].length).format.font.bold = true;
+    return range;
+}
+
+function excelSheetName(base, existing) {
+    const clean = base.replace(/[\[\]:*?/\\]/g, " ").slice(0, 28).trim();
+    let name = clean, n = 2;
+    while (existing.has(name.toLowerCase())) name = `${clean.slice(0, 26)} ${n++}`;
+    return name;
+}
+
+/* =====================================================================
+ * 5. Профиль (кто вставил / обновил)
  * ===================================================================== */
 function readStoredProfile() {
     try {
@@ -787,6 +1175,10 @@ function fmtDateTime(iso) {
     const d = new Date(iso);
     const p = (n) => String(n).padStart(2, "0");
     return `${p(d.getDate())}.${p(d.getMonth() + 1)}.${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+function fmtSerial(serial) {
+    return serial === null || serial === undefined ? "" : PC.formatDate(PC.serialToDate(serial));
 }
 
 function colLetter(index) {
