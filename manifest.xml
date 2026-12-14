@@ -8,11 +8,11 @@
 
   <!-- Уникальный GUID надстройки -->
   <Id>b29e64e1-2374-4b47-975a-4b95cb181234</Id>
-  <Version>1.0.0.2</Version>
+  <Version>1.0.0.3</Version>
   <ProviderName>Project Controls</ProviderName>
   <DefaultLocale>ru-RU</DefaultLocale>
   <DisplayName DefaultValue="PC Data Bridge" />
-  <Description DefaultValue="Инструмент фиксации срезов и передачи отчетов Project Controls" />
+  <Description DefaultValue="Единые цифры КСП в Excel и PowerPoint: метки из базы, графики прогресса и физобъёмов, контроль расхождений" />
 
   <IconUrl DefaultValue="https://zzakonzz.github.io/MS-Add-in/icon-32.png" />
   <HighResolutionIconUrl DefaultValue="https://zzakonzz.github.io/MS-Add-in/icon-64.png" />
@@ -118,12 +118,12 @@
       </bt:Urls>
       <bt:ShortStrings>
         <bt:String id="TabLabel" DefaultValue="Project Controls" />
-        <bt:String id="GroupLabel" DefaultValue="Шлюз Отчетов" />
-        <bt:String id="BtnLabel" DefaultValue="Сдать отчет" />
-        <bt:String id="BtnTitle" DefaultValue="Фиксация среза отчета" />
+        <bt:String id="GroupLabel" DefaultValue="Данные КСП" />
+        <bt:String id="BtnLabel" DefaultValue="Метки и графики" />
+        <bt:String id="BtnTitle" DefaultValue="Данные КСП: метки и графики" />
       </bt:ShortStrings>
       <bt:LongStrings>
-        <bt:String id="BtnDesc" DefaultValue="Проверка заполнения и фиксация данных в единой базе Project Controls" />
+        <bt:String id="BtnDesc" DefaultValue="Вставка цифр из базы КСП метками, графики, обновление и проверка расхождений" />
       </bt:LongStrings>
     </Resources>
   </VersionOverrides>
