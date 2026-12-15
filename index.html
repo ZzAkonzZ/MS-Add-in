@@ -13,104 +13,133 @@
     <!-- lib/pptxgen.bundle.js (PptxGenJS 4.0.1, MIT) подгружается только при вставке графика в PowerPoint -->
 </head>
 <body>
-    <div class="container">
-        <header>
-            <h3>Project Controls</h3>
+    <!-- Верх: какая база загружена -->
+    <header id="baseCard" class="topbar">
+        <div class="topbar-row">
+            <div id="baseInfo" class="base-line">База не загружена</div>
             <span class="badge">Пилот</span>
-        </header>
-
-        <!-- 1. База -->
-        <section id="baseCard" class="card">
-            <h4>1. База данных (Excel)</h4>
-            <div id="baseInfo" class="muted">База не загружена.</div>
+        </div>
+        <div class="row">
             <label class="btn-primary file-btn">
-                Загрузить файл базы (.xlsx, .csv)
+                Загрузить базу
                 <input id="baseFile" type="file" accept=".xlsx,.xlsm,.csv" hidden>
             </label>
-            <div class="row">
-                <button id="btnDemoBase" class="btn-secondary">Демо-база</button>
-                <button id="btnClearBase" class="btn-secondary">Очистить</button>
+            <button id="btnDemoBase" class="btn-secondary">Демо-база</button>
+        </div>
+    </header>
+
+    <nav class="tabs" role="tablist">
+        <button class="tab" data-tab="sel" title="Что за цифра выделена">Выделенное<span id="selDot" class="dot hidden"></span></button>
+        <button class="tab" data-tab="insert" title="Вставить метку или график">Вставить</button>
+        <button class="tab" data-tab="doc" title="Все метки этого документа">Документ<span id="docDot" class="dot hidden"></span></button>
+        <button class="tab" data-tab="reg" title="Реестр отчётов и журнал">Реестр</button>
+        <button class="tab tab-icon" data-tab="settings" title="Где хранятся данные, профиль">⚙</button>
+    </nav>
+
+    <main class="container">
+        <!-- Выделенное: инспектор -->
+        <section id="tab-sel" class="tab-pane">
+            <div id="inspector" class="inspector">
+                <div class="empty">Выделите надпись, ячейку или слайд с графиком — здесь появится, откуда эта цифра.</div>
             </div>
-            <div class="hint">Файл читается только на этом компьютере и никуда не отправляется.
-                Демо-база — выдуманные данные КСП для показа. База запоминается в этом браузере и остаётся после перезапуска, пока вы её не очистите.</div>
         </section>
 
-        <!-- 2. Переменные -->
-        <section class="card">
-            <h4>2. Вставить метку</h4>
-            <input id="varSearch" type="search" placeholder="Поиск: KQ-29, Actual, P101, Прогресс…" autocomplete="off">
-            <ul id="varList" class="var-list"></ul>
-            <div class="row">
-                <button id="btnInsert" class="btn-secondary" disabled>Вставить метку</button>
-                <button id="btnCopy" class="btn-secondary" disabled>Копировать</button>
+        <!-- Вставить -->
+        <section id="tab-insert" class="tab-pane">
+            <div class="card">
+                <h4>Метка</h4>
+                <input id="varSearch" type="search" placeholder="Поиск: Progress.Total, KQ-02, Actual…" autocomplete="off">
+                <ul id="varList" class="var-list"></ul>
+                <button id="btnInsert" class="btn-primary" disabled>Вставить метку</button>
+                <div class="hint">Двойной клик по строке — тоже вставка. Метку можно напечатать руками:
+                    <code>{{Progress.Total.Actual}}</code>, на дату: <code>{{PE-UIO.KQ-02-00.Actual@31.07.2026}}</code>.</div>
             </div>
-            <div class="hint">Метку можно и просто напечатать: <code>{{P101.Прогресс}}</code>.
-                Формат: <code>{{ключ|0.0}}</code>, <code>{{ключ|дата}}</code>.</div>
+
+            <div id="chartCard" class="card">
+                <h4>График</h4>
+                <div id="chartNoSeries" class="muted">Загрузите базу с рядами прогресса и физобъёмов (например, «Демо-база»).</div>
+                <div id="chartForm" class="stack">
+                    <select id="chartSeries"></select>
+                    <div id="chartMeasures" class="measures"></div>
+                    <select id="chartGran" title="Шаг по оси дат">
+                        <option value="Q">По кварталам</option>
+                        <option value="M">По месяцам</option>
+                        <option value="W">По неделям (пятницы)</option>
+                    </select>
+                    <div id="chartPreview" class="chart-preview"></div>
+                    <input id="chartTitle" type="text" class="text-input" placeholder="Заголовок графика">
+                    <button id="btnChart" class="btn-primary">Вставить график</button>
+                </div>
+            </div>
         </section>
 
-        <!-- 3. Документ -->
-        <section id="docCard" class="card">
-            <h4>3. Метки в документе</h4>
-            <div class="row">
-                <button id="btnCheck" class="btn-secondary">Проверить</button>
-                <button id="btnUpdate" class="btn-primary">Обновить всё</button>
+        <!-- Документ -->
+        <section id="tab-doc" class="tab-pane">
+            <div id="docCard" class="card">
+                <div class="row">
+                    <button id="btnCheck" class="btn-secondary">Проверить</button>
+                    <button id="btnUpdate" class="btn-primary">Обновить всё</button>
+                </div>
+                <div id="docSummary" class="summary"></div>
+                <ul id="bindingList" class="binding-list"></ul>
+                <details class="more">
+                    <summary>Ещё</summary>
+                    <label class="check"><input id="chkForce" type="checkbox"> «Обновить всё» перезаписывает и ручные правки</label>
+                    <button id="btnFreeze" class="btn-danger">Зафиксировать срез</button>
+                    <div class="hint">Срез: цифры остаются, связи с базой удаляются — документ больше не обновится.</div>
+                </details>
             </div>
-            <label class="check"><input id="chkForce" type="checkbox"> перезаписать ручные правки</label>
-            <div id="docSummary" class="summary"></div>
-            <ul id="bindingList" class="binding-list"></ul>
-            <button id="btnFreeze" class="btn-danger">Зафиксировать срез</button>
-            <div class="hint">Срез: значения остаются, связи с базой удаляются — документ больше не обновится.</div>
         </section>
 
-        <!-- 4. Графики -->
-        <section id="chartCard" class="card hidden">
-            <h4>4. Вставить график</h4>
-            <select id="chartSeries"></select>
-            <div id="chartMeasures" class="measures"></div>
-            <select id="chartGran" title="Шаг по оси дат">
-                <option value="Q">По кварталам</option>
-                <option value="M">По месяцам</option>
-                <option value="W">По неделям (пятницы)</option>
-            </select>
-            <div id="chartPreview" class="chart-preview"></div>
-            <input id="chartTitle" type="text" class="text-input" placeholder="Заголовок графика">
-            <button id="btnChart" class="btn-primary">Вставить график</button>
-            <div class="hint">PowerPoint: новый слайд с диаграммой после текущего (данные диаграммы можно открыть и поправить).
-                Excel: новый лист с таблицей и диаграммой. «Обновить всё» перестраивает графики по новой базе.</div>
+        <!-- Реестр -->
+        <section id="tab-reg" class="tab-pane">
+            <div id="registryCard" class="card">
+                <div class="muted">Реестр: <span id="regSummary">—</span></div>
+                <input id="regSearch" type="search" placeholder="Где используется: Progress.Total, KQ-02, имя файла…">
+                <div id="registryList" class="registry"></div>
+                <h4>Журнал изменений</h4>
+                <ul id="historyList" class="history"></ul>
+                <button id="btnRegCopy" class="btn-secondary">Скопировать реестр для Excel</button>
+            </div>
         </section>
 
-        <!-- 5. Реестр отчётов -->
-        <details id="registryCard" class="card">
-            <summary>Реестр отчётов: <span id="regSummary">—</span></summary>
-            <input id="regSearch" type="search" placeholder="Где используется: Progress.Total, KQ-02, имя файла…">
-            <div id="registryList" class="registry"></div>
-            <h4>Журнал изменений</h4>
-            <ul id="historyList" class="history"></ul>
-            <button id="btnRegCopy" class="btn-secondary">Скопировать реестр для Excel</button>
-            <div class="hint">Реестр собирается, когда вы нажимаете «Проверить» или «Обновить всё» в каждом отчёте.
-                Хранится в этом браузере, общий для Excel и PowerPoint.</div>
-        </details>
-
-        <!-- 6. Профиль -->
-        <details class="card">
-            <summary>Профиль: <span id="profileShort">не определён</span></summary>
-            <button id="btnCheckProfile" class="btn-secondary">Определить меня</button>
-            <div id="outputCard" class="hidden">
-                <div class="field"><label>ФИО:</label><div id="userName" class="value">—</div></div>
-                <div class="field"><label>Почта:</label><div id="userEmail" class="value">—</div></div>
-                <div class="field"><label>Источник:</label><div id="userSource" class="value">—</div></div>
-                <div class="field"><label>Хост / платформа:</label><div id="userPlatform" class="value">—</div></div>
-                <div class="field"><label>Диагностика:</label><div id="diagLog" class="value code-block">—</div></div>
+        <!-- Настройки -->
+        <section id="tab-settings" class="tab-pane">
+            <div class="card">
+                <h4>Где хранятся данные</h4>
+                <ul class="storage">
+                    <li><b>Цифры базы</b> — в этом браузере на этом компьютере (хранилище сайта надстройки). Никуда не отправляются. На другом компьютере базу нужно загрузить заново.</li>
+                    <li><b>Метки и графики документа</b> (какая метка где стоит, что надстройка записала) — внутри самого файла, в скрытых настройках документа. Едут вместе с файлом в OneDrive/SharePoint.</li>
+                    <li><b>Реестр отчётов и журнал изменений</b> — в этом браузере. Видите только вы.</li>
+                    <li><b>Сайт надстройки</b> (GitHub Pages) хранит только код, данных там нет.</li>
+                </ul>
+                <div id="storageNow" class="muted"></div>
             </div>
-            <div id="manualForm" class="hidden">
-                <div class="field"><label for="manualName">ФИО:</label><input id="manualName" type="text" autocomplete="name"></div>
-                <div class="field"><label for="manualEmail">Почта:</label><input id="manualEmail" type="email" autocomplete="email"></div>
-                <button id="btnSaveManual" class="btn-primary">Сохранить</button>
+            <div class="card">
+                <h4>База</h4>
+                <div id="baseDetails" class="muted">—</div>
+                <button id="btnClearBase" class="btn-secondary">Удалить базу из браузера</button>
             </div>
-        </details>
+            <details class="card">
+                <summary>Профиль: <span id="profileShort">не определён</span></summary>
+                <button id="btnCheckProfile" class="btn-secondary">Определить меня</button>
+                <div id="outputCard" class="hidden">
+                    <div class="field"><label>ФИО:</label><div id="userName" class="value">—</div></div>
+                    <div class="field"><label>Почта:</label><div id="userEmail" class="value">—</div></div>
+                    <div class="field"><label>Источник:</label><div id="userSource" class="value">—</div></div>
+                    <div class="field"><label>Хост / платформа:</label><div id="userPlatform" class="value">—</div></div>
+                    <div class="field"><label>Диагностика:</label><div id="diagLog" class="value code-block">—</div></div>
+                </div>
+                <div id="manualForm" class="hidden">
+                    <div class="field"><label for="manualName">ФИО:</label><input id="manualName" type="text" autocomplete="name"></div>
+                    <div class="field"><label for="manualEmail">Почта:</label><input id="manualEmail" type="email" autocomplete="email"></div>
+                    <button id="btnSaveManual" class="btn-primary">Сохранить</button>
+                </div>
+            </details>
+        </section>
+    </main>
 
-        <div id="statusMessage" class="status"></div>
-    </div>
+    <div id="statusMessage" class="status"></div>
 
     <script src="script.js"></script>
 </body>

@@ -159,3 +159,54 @@ input[type="search"], .field input {
 /* Подсветка раздела после нажатия кнопки на ленте */
 @keyframes pc-flash { 0% { box-shadow: 0 0 0 3px #00B0F0; } 100% { box-shadow: 0 0 0 0 transparent; } }
 .card.flash { animation: pc-flash 1.6s ease-out; }
+
+/* ---------- Новая раскладка: верхняя строка базы, вкладки ---------- */
+body { padding: 0; }
+.topbar { background: #002060; color: #fff; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; border: none; }
+.topbar-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.base-line { display: flex; flex-direction: column; gap: 2px; }
+.base-name { font-weight: 600; font-size: 13px; word-break: break-all; }
+.base-facts, .base-none { font-size: 11px; opacity: .85; }
+.topbar .btn-secondary { background: rgba(255,255,255,.12); color: #fff; border: 1px solid rgba(255,255,255,.35); }
+.topbar .btn-primary { background: #00B0F0; }
+.tabs { position: sticky; top: 0; z-index: 4; display: flex; background: #fff; border-bottom: 1px solid #EDEBE9; }
+.tab { flex: 1; background: none; color: #605E5C; border-radius: 0; padding: 9px 4px; font-size: 12px; border-bottom: 3px solid transparent; position: relative; }
+.tab:hover { background: #F3F2F1; }
+.tab.active { color: #002060; font-weight: 600; border-bottom-color: #00B0F0; }
+.tab-icon { flex: 0 0 38px; font-size: 14px; }
+.dot { position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: #CA5010; }
+.container { padding: 12px; }
+.tab-pane { display: flex; flex-direction: column; gap: 12px; }
+.stack { display: flex; flex-direction: column; gap: 8px; }
+.status { position: sticky; bottom: 0; margin: 0 12px 12px; background: #fff; border: 1px solid #EDEBE9; border-radius: 4px; padding: 6px 8px; box-shadow: 0 -2px 6px rgba(0,0,0,.08); }
+.status:empty { display: none; }
+.more summary { cursor: pointer; color: #605E5C; }
+.more[open] { display: flex; flex-direction: column; gap: 8px; }
+.storage { padding-left: 16px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+
+/* ---------- Инспектор ---------- */
+.inspector { display: flex; flex-direction: column; gap: 12px; }
+.inspector .empty { color: #605E5C; text-align: center; padding: 24px 8px; }
+.insp { border-left: 4px solid #00B0F0; }
+.insp.st-manual { border-left-color: #CA5010; }
+.insp.st-stale, .insp.st-new { border-left-color: #FFB900; }
+.insp.st-missing { border-left-color: #A4262C; }
+.insp-label { font-size: 11px; color: #605E5C; text-transform: uppercase; letter-spacing: .3px; }
+.insp-note { font-size: 12px; padding: 6px 8px; border-radius: 4px; background: #F3F2F1; }
+.insp-note.ok { background: #DFF6DD; }
+.insp-note.manual { background: #FED9CC; }
+.insp-note.stale, .insp-note.new { background: #FFF4CE; }
+.insp-note.missing { background: #FDE7E9; }
+.compare { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; align-items: baseline; }
+.cmp-val { font-weight: 600; word-break: break-word; }
+.key-row { border: 1px solid #EDEBE9; border-radius: 4px; padding: 6px 8px; display: flex; flex-direction: column; gap: 2px; }
+.key-val { font-size: 18px; font-weight: 600; color: #002060; }
+.key-code { font-family: Consolas, monospace; font-size: 11px; color: #0078D4; word-break: break-all; }
+.key-meaning { font-size: 12px; }
+.tpl-edit { width: 100%; font-family: Consolas, monospace; font-size: 12px; padding: 6px; border: 1px solid #8A8886; border-radius: 4px; resize: vertical; }
+.table-wrap { max-height: 220px; overflow: auto; border: 1px solid #EDEBE9; border-radius: 4px; }
+.data-table { border-collapse: collapse; width: 100%; font-size: 11px; }
+.data-table th, .data-table td { padding: 3px 6px; border-bottom: 1px solid #F3F2F1; text-align: right; white-space: nowrap; }
+.data-table th { position: sticky; top: 0; background: #F3F2F1; font-weight: 600; }
+.data-table td:first-child, .data-table th:first-child { text-align: left; }
+.insp-hist { display: flex; flex-direction: column; gap: 2px; border-top: 1px dashed #EDEBE9; padding-top: 6px; }
