@@ -460,6 +460,100 @@
         return { gran, labels: ends.map((e) => periodLabel(e, gran)), ends, series: out, reportPos, callout };
     }
 
+    /* ---------- Таблица физобъёмов (как в отчёте КСП) ----------
+     * По отчётной дате (пятница) колонки строятся сами:
+     *   Всего | прошлый месяц: план, факт | прошлая неделя: план, факт | текущая неделя: план, факт, Δ, остаток |
+     *   текущий месяц и 3 следующих | кварталы до конца следующего года | годы до конца данных.
+     * План — Am3 (опер.), мелко над ним — Am2. Значения накопительные. */
+    const MONTHS_RU = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"];
+    const MONTHS_GEN = ["Янв", "Фев", "Мар", "Апр", "Май", "Июн", "Июл", "Авг", "Сен", "Окт", "Ноя", "Дек"];
+
+    function monthEnd(y, m) { return dateSerial(y, m + 1, 0); } // m: 1..12
+
+    /** Значение факта ровно за неделю, которая заканчивается датой (без «протягивания» прошлой недели). */
+    function weekValue(series, measure, date) {
+        for (const p of series.points) {
+            if (p.d > date) break;
+            if (p.d > date - 7 && typeof p.v[measure] === "number") return p.v[measure];
+        }
+        return null;
+    }
+
+    function qtyColumns(date, lastDate) {
+        const [y, m, d] = ymd(date);
+        const wk = (x) => { const [yy, mm, dd] = ymd(x); return `${pad(dd)}-${MONTHS_GEN[mm - 1]}-${String(yy).slice(2)}`; };
+        const pm = m === 1 ? [y - 1, 12] : [y, m - 1];
+        const cols = [{ kind: "total", group: "Всего", sub: "" }];
+        const prevMonth = monthEnd(pm[0], pm[1]);
+        cols.push({ kind: "plan", at: prevMonth, group: MONTHS_RU[pm[1] - 1], sub: "Опер план", span: "pm" });
+        cols.push({ kind: "fact", at: prevMonth, group: MONTHS_RU[pm[1] - 1], sub: "Факт", span: "pm", cumulative: true });
+        cols.push({ kind: "plan", at: date - 7, group: wk(date - 7), sub: "Опер план", span: "pw" });
+        cols.push({ kind: "fact", at: date - 7, group: wk(date - 7), sub: "Факт", span: "pw" });
+        cols.push({ kind: "plan", at: date, group: wk(date), sub: "Опер план", span: "cw", current: true });
+        cols.push({ kind: "fact", at: date, group: wk(date), sub: "Факт", span: "cw", current: true });
+        cols.push({ kind: "delta", at: date, group: wk(date), sub: "Δ опер. план", span: "cw", current: true });
+        cols.push({ kind: "rest", at: date, group: wk(date), sub: "Остаток", span: "cw", current: true });
+        // будущее: текущий месяц + 3 месяца, затем кварталы до конца следующего года, затем годы
+        let yy = y, mm = m;
+        for (let i = 0; i < 4; i++) {
+            const e = monthEnd(yy, mm);
+            if (e > lastDate && i) break;
+            cols.push({ kind: "plan", at: e, group: `${MONTHS_RU[mm - 1]}`, year: yy, sub: i ? "План" : "Опер план", future: true });
+            mm++; if (mm > 12) { mm = 1; yy++; }
+        }
+        let q = Math.ceil(mm / 3);
+        if ((mm - 1) % 3 !== 0) q++; // начинаем с первого полного квартала
+        let qy = yy;
+        if (q > 4) { q = 1; qy++; }
+        while (qy <= y + 1) {
+            const e = monthEnd(qy, q * 3);
+            if (e > lastDate) break;
+            cols.push({ kind: "plan", at: e, group: `${q} кв`, year: qy, sub: "План", future: true });
+            q++; if (q > 4) { q = 1; qy++; }
+        }
+        for (let yr = qy; ; yr++) {
+            const e = monthEnd(yr, 12);
+            const lastYear = ymd(lastDate)[0];
+            if (yr > lastYear) break;
+            cols.push({ kind: "plan", at: Math.min(e, lastDate), group: String(yr), year: yr, sub: "План", future: true, wholeYear: true });
+        }
+        return cols;
+    }
+
+    /**
+     * seriesList — ряды физобъёмов одной установки (в порядке Index); opts: { date, am2 }.
+     * Возвращает { date, columns, rows: [{ key, no, name, uom, child, cells: [{ v, am2 }] }] }.
+     */
+    function qtyTable(seriesList, opts) {
+        const date = opts.date;
+        const last = Math.max(...seriesList.map((s) => (s.points.length ? s.points[s.points.length - 1].d : date)));
+        const columns = qtyColumns(date, last);
+        let no = 0;
+        const rows = seriesList.map((s) => {
+            const r = roles(s);
+            const am2 = s.measures.find((m) => /^am\s*2/i.test(m) && PLAN_RE.test(m)) || null;
+            const child = !!s.attrs.Parent;
+            if (!child) no++;
+            const total = seriesTotal(s);
+            const cells = columns.map((c) => {
+                if (c.kind === "total") return { v: total, am2: am2 ? valueAt(s, am2, null) : null };
+                const plan = r.plan ? valueAt(s, r.plan, c.at) : null;
+                const planAm2 = am2 ? valueAt(s, am2, c.at) : null;
+                if (c.kind === "plan") return { v: plan, am2: planAm2 };
+                const fact = r.actual ? (c.cumulative ? valueAt(s, r.actual, c.at) : weekValue(s, r.actual, c.at)) : null;
+                if (c.kind === "fact") return { v: fact };
+                if (c.kind === "delta") return { v: fact !== null && plan !== null ? fact - plan : null };
+                if (c.kind === "rest") {
+                    const done = r.actual ? valueAt(s, r.actual, c.at) : null;
+                    return { v: total !== null ? total - (done || 0) : null };
+                }
+                return { v: null };
+            });
+            return { key: s.key, no: child ? "" : String(no), name: s.attrs.Name || s.key, uom: s.attrs.UoM || "", child, cells };
+        });
+        return { date, columns, rows, am2: !!opts.am2 };
+    }
+
     function isoWeek(serial) {
         const d = serialToDate(serial);
         const t = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
@@ -641,6 +735,6 @@
     root.PC = {
         buildVariables, render, placeholders, hasPlaceholders, formatValue, excelNumberFormat,
         sameValue, makeLookup, formatDate, isDateFormat, chartData, roles, valueAt, toSerial,
-        serialToDate, isPercentSeries, longDate, seriesTotal,
+        serialToDate, isPercentSeries, longDate, seriesTotal, qtyTable,
     };
 })(typeof globalThis !== "undefined" ? globalThis : this);

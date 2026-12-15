@@ -70,6 +70,26 @@
                     <button id="btnChart" class="btn-primary">Вставить график</button>
                 </div>
             </div>
+
+            <div id="qtyCard" class="card">
+                <h4>Таблица физобъёмов</h4>
+                <div id="qtyNoData" class="muted">Загрузите базу с физобъёмами (листы KQ), например «Демо-база».</div>
+                <div id="qtyForm" class="stack">
+                    <div class="row">
+                        <select id="qtyUnit" title="Установка"></select>
+                        <select id="qtyDate" title="Отчётная дата таблицы (пятница)"></select>
+                    </div>
+                    <details class="more">
+                        <summary>Работы: <span id="qtyCount">все</span></summary>
+                        <div id="qtyWorks" class="works"></div>
+                    </details>
+                    <label class="check"><input id="qtyAm2" type="checkbox" checked> мелко над цифрой — ранний план (Am2)</label>
+                    <div id="qtyPreview" class="qty-preview"></div>
+                    <input id="qtyTitle" type="text" class="text-input" placeholder="Заголовок">
+                    <button id="btnQty" class="btn-primary">Вставить таблицу</button>
+                    <div class="hint">Колонки строятся от отчётной даты: прошлый месяц, прошлая неделя, текущая неделя (план, факт, Δ, остаток), месяцы, кварталы, годы. Таблица — слепок на эту дату.</div>
+                </div>
+            </div>
         </section>
 
         <!-- Документ -->

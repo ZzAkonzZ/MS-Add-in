@@ -46,6 +46,10 @@ Office.onReady(async (info) => {
     $("chartSeries").onchange = onChartSeriesChange;
     $("btnChart").onclick = insertChart;
     $("chartGran").onchange = renderChartPreview;
+    $("qtyUnit").onchange = onQtyUnitChange;
+    $("qtyDate").onchange = renderQtyPreview;
+    $("qtyAm2").onchange = renderQtyPreview;
+    $("btnQty").onclick = insertQtyTable;
     $("varSearch").oninput = renderVarList;
     $("btnInsert").onclick = insertSelectedKey;
     setupTabs();
@@ -70,6 +74,7 @@ Office.onReady(async (info) => {
     renderBaseInfo();
     renderVarList();
     renderChartSeries();
+    renderQtyCard();
     renderRegistry();
     registerSelectionWatch();
     markReady();
@@ -102,7 +107,12 @@ function registerRibbonActions() {
         focusCard("chartCard");
         if (!(S.base && S.base.series && S.base.series.length)) showStatus("Для графика сначала загрузите базу с рядами (например, «Демо-база»).", "warn");
     }));
-    Office.actions.associate("pcRegistry", wrap(async () => { await renderRegistry(); focusCard("registryCard"); }));
+    const qty = wrap(() => {
+        focusCard("qtyCard");
+        if (!qtyUnits().length) showStatus("Для таблицы сначала загрузите базу с физобъёмами (например, «Демо-база»).", "warn");
+    });
+    Office.actions.associate("pcQty", qty);
+    Office.actions.associate("pcRegistry", qty); // старый манифест 1.0.0.4
 }
 
 async function showPane() {
@@ -207,6 +217,7 @@ async function loadBase(fileName, buffer, modified) {
         renderBaseInfo();
         renderVarList();
         renderChartSeries();
+    renderQtyCard();
         showStatus(saved
             ? `База загружена и сохранена в этом браузере: ${built.count} переменных, рядов: ${built.series.length}.`
             : "База загружена, но браузер не дал её сохранить — после перезапуска загрузите файл снова.", saved ? "ok" : "warn");
@@ -233,6 +244,7 @@ async function onClearBase() {
     renderBaseInfo();
     renderVarList();
     renderChartSeries();
+    renderQtyCard();
     showStatus("База удалена из браузера. Метки и графики в документах остались как есть.", "ok");
 }
 
@@ -714,6 +726,20 @@ const ExcelAdapter = {
 
     async insertChart(c, payload) {
         if (!Office.context.requirements.isSetSupported("ExcelApi", "1.7")) throw new Error("Нужен Excel с ExcelApi 1.7+");
+        if (payload.type === "qty") {
+            await Excel.run(async (context) => {
+                const sheets = context.workbook.worksheets;
+                sheets.load("items/name");
+                await context.sync();
+                const name = excelSheetName(`Физобъёмы ${c.unit}`, new Set(sheets.items.map((s) => s.name.toLowerCase())));
+                const ws = sheets.add(name);
+                await excelWriteQty(context, ws, payload);
+                ws.activate();
+                await context.sync();
+                c.sheet = name;
+            });
+            return;
+        }
         await Excel.run(async (context) => {
             const sheets = context.workbook.worksheets;
             sheets.load("items/name");
@@ -736,6 +762,13 @@ const ExcelAdapter = {
     },
 
     async updateChart(c, payload) {
+        if (payload.type === "qty") {
+            await Excel.run(async (context) => {
+                await excelWriteQty(context, context.workbook.worksheets.getItem(c.sheet), payload);
+                await context.sync();
+            });
+            return;
+        }
         await Excel.run(async (context) => {
             const ws = context.workbook.worksheets.getItem(c.sheet);
             const range = await excelWriteChartData(context, ws, payload);
@@ -937,11 +970,11 @@ const PptAdapter = {
 
     async insertChart(c, payload) {
         if (!Office.context.requirements.isSetSupported("PowerPointApi", "1.2")) throw new Error("Нужен PowerPoint с PowerPointApi 1.2+");
-        c.slideId = await pptInsertSlide(await buildChartSlide(payload), null);
+        c.slideId = await pptInsertSlide(await buildSlide(payload), null);
     },
 
     async updateChart(c, payload) {
-        const fresh = await pptInsertSlide(await buildChartSlide(payload), c.slideId);
+        const fresh = await pptInsertSlide(await buildSlide(payload), c.slideId);
         await PowerPoint.run(async (context) => {
             context.presentation.slides.getItem(c.slideId).delete();
             await context.sync();
@@ -1206,16 +1239,15 @@ async function processCharts(adapter, write, changes) {
     await adapter.chartsLocate(charts);
     let written = 0;
     for (const c of charts) {
-        c.template = `📈 ${c.title}`;
+        c.template = itemTitle(c);
         if (c.exists === false) { c.status = "broken"; continue; }
         if (!S.base) { c.status = "nobase"; continue; }
-        const series = seriesByKey(c.seriesKey);
-        if (!series) { c.status = "missing"; c.missing = [c.seriesKey]; continue; }
-        const payload = chartPayload(c, series);
+        const payload = payloadFor(c);
+        if (!payload) { c.status = "missing"; c.missing = [c.seriesKey || `Qty.${c.unit}`]; continue; }
         c.status = payload.hash === c.last ? "ok" : "stale";
         if (c.status === "stale") c.baseText = "данные в базе изменились";
         if (write && c.status === "stale") {
-            if (changes) changes.push({ action: "график перестроен", group: c.group, where: c.where, template: c.template, from: "", to: "по новой базе" });
+            if (changes) changes.push({ action: c.type === "qty" ? "таблица перестроена" : "график перестроен", group: c.group, where: c.where, template: c.template, from: "", to: "по новой базе" });
             await adapter.updateChart(c, payload);
             c.last = payload.hash;
             c.at = new Date().toISOString();
@@ -1235,9 +1267,320 @@ function readCharts() {
 }
 
 function saveCharts(list) {
-    const clean = list.map(({ id, kind, seriesKey, measures, gran, title, slideId, sheet, chartName, last, by, at }) =>
-        ({ id, kind, seriesKey, measures, gran, title, slideId, sheet, chartName, last, by, at }));
+    const clean = list.map(({ id, kind, type, seriesKey, measures, gran, unit, keys, date, am2, title, slideId, sheet, chartName, last, by, at }) =>
+        ({ id, kind, type, seriesKey, measures, gran, unit, keys, date, am2, title, slideId, sheet, chartName, last, by, at }));
     Office.context.document.settings.set(SETTINGS_CHARTS, clean);
+}
+
+/* =====================================================================
+ * Таблица физобъёмов (как в отчёте КСП): установка + отчётная дата → колонки строятся сами.
+ * Хранится рядом с графиками (pcCharts, type "qty"), обновляется и проверяется так же.
+ * ===================================================================== */
+function itemTitle(c) { return `${c.type === "qty" ? "📋" : "📈"} ${c.title}`; }
+
+function payloadFor(c) {
+    if (c.type === "qty") return qtySeries(c.unit, c.keys).length ? qtyPayload(c) : null;
+    const series = seriesByKey(c.seriesKey);
+    return series ? chartPayload(c, series) : null;
+}
+
+function qtyUnits() {
+    const out = [];
+    for (const s of (S.base && S.base.series) || []) {
+        const m = /^Qty\.([^.]+)\./i.exec(s.key);
+        if (m && !out.includes(m[1])) out.push(m[1]);
+    }
+    return out;
+}
+
+/** Ряды физобъёмов установки в порядке базы (как в Index); keys — выбранные работы (null — все). */
+function qtySeries(unit, keys) {
+    const prefix = `qty.${String(unit).toLowerCase()}.`;
+    return ((S.base && S.base.series) || []).filter((s) => s.key.toLowerCase().startsWith(prefix) && (!keys || keys.includes(s.key)));
+}
+
+/** Пятницы, на которые есть факт (последние — первыми). */
+function qtyDates(unit) {
+    const set = new Set();
+    for (const s of qtySeries(unit, null)) for (const p of s.points) if (typeof p.v.Actual === "number") set.add(p.d);
+    return [...set].sort((a, b) => b - a);
+}
+
+function qtyPayload(c) {
+    const table = PC.qtyTable(qtySeries(c.unit, c.keys), { date: c.date, am2: c.am2 });
+    const hash = hashText(JSON.stringify([c.title, c.am2, table.columns.map((x) => x.group + x.sub), table.rows.map((r) => [r.name, r.cells])]));
+    return { type: "qty", title: c.title, table, hash, unit: c.unit, date: c.date };
+}
+
+function fmtQty(v) {
+    if (v === null || v === undefined) return "";
+    return PC.formatValue({ t: "n", v: Math.round(v), z: "#,##0" });
+}
+
+/** Шапка таблицы: три строки (год / период / подзаголовок) с объединениями, как в отчёте КСП. */
+function qtyHeader(table) {
+    const cols = table.columns;
+    const groups = [];
+    cols.forEach((c, i) => {
+        const g = groups[groups.length - 1];
+        const id = c.future ? `f${c.at}` : `${c.span || c.kind}`;
+        if (g && g.id === id) g.n++;
+        else groups.push({ id, label: c.group, n: 1, col: c, start: i });
+    });
+    const years = [];
+    cols.forEach((c, i) => {
+        if (!c.future) return;
+        const y = years[years.length - 1];
+        if (y && y.year === c.year && !c.wholeYear && !y.whole) y.n++;
+        else years.push({ year: c.year, n: 1, start: i, whole: !!c.wholeYear });
+    });
+    return { groups, years };
+}
+
+function buildSlide(payload) { return payload.type === "qty" ? buildQtySlide(payload) : buildChartSlide(payload); }
+
+async function buildQtySlide(payload) {
+    if (!window.PptxGenJS) await loadScript("lib/pptxgen.bundle.js");
+    const pptx = new window.PptxGenJS();
+    pptx.layout = "LAYOUT_WIDE";
+    const slide = pptx.addSlide();
+    const t = payload.table;
+    slide.addText(payload.title, { x: 0.3, y: 0.15, w: 12.7, h: 0.5, fontSize: 22, bold: true, color: KSP_STYLE.title, fontFace: "Arial" });
+
+    const thin = { type: "solid", pt: 0.5, color: "BFBFBF" };
+    const red = { type: "solid", pt: 2, color: KSP_STYLE.report };
+    const firstCur = t.columns.findIndex((c) => c.current);
+    const lastCur = t.columns.map((c) => !!c.current).lastIndexOf(true);
+    const border = (i) => [thin, i === lastCur ? red : thin, thin, i === firstCur ? red : thin];
+    const H = { fill: { color: "00B0F0" }, color: "FFFFFF", bold: true, fontSize: 8, align: "center", valign: "middle" };
+    const { groups, years } = qtyHeader(t);
+
+    // Строка 1: №, название, всего (на 3 строки); прошлые периоды (на 2 строки); годы будущего
+    const r1 = [{ text: "№", options: { ...H, rowspan: 3, border: border(-1) } }, { text: "Название работы", options: { ...H, rowspan: 3, border: border(-1) } }];
+    const r2 = [];
+    const r3 = [];
+    for (const g of groups) {
+        if (g.col.future) continue;
+        if (g.col.kind === "total") { r1.push({ text: "Всего", options: { ...H, rowspan: 3, border: border(g.start) } }); continue; }
+        r1.push({ text: g.label, options: { ...H, colspan: g.n, rowspan: 2, border: border(g.start) } });
+    }
+    for (const y of years) r1.push({ text: String(y.year), options: { ...H, colspan: y.n, rowspan: y.whole ? 2 : 1, border: border(-1) } });
+    for (const g of groups) if (g.col.future && !g.col.wholeYear) r2.push({ text: g.label, options: { ...H, border: border(-1) } });
+    t.columns.forEach((c, i) => { if (c.kind !== "total") r3.push({ text: c.sub, options: { ...H, fontSize: 7, border: border(i) } }); });
+    const rows = [r1, r2, r3].filter((r) => r.length);
+
+    const showAm2 = t.am2;
+    for (const r of t.rows) {
+        const base = { fontSize: 8, valign: "bottom", color: "262626" };
+        const row = [
+            { text: r.no, options: { ...base, align: "center", border: border(-1) } },
+            { text: `${r.child ? "   " : ""}${r.name}${r.uom ? `, ${r.uom}` : ""}`, options: { ...base, italic: r.child, border: border(-1) } },
+        ];
+        r.cells.forEach((cell, i) => {
+            const col = t.columns[i];
+            const main = fmtQty(cell.v);
+            const color = col.kind === "delta" && cell.v < 0 ? KSP_STYLE.report : "262626";
+            const opts = { ...base, align: "right", border: border(i), italic: r.child };
+            if (showAm2 && cell.am2 !== undefined && cell.am2 !== null) {
+                row.push({ text: [{ text: fmtQty(cell.am2), options: { fontSize: 6, color: "8C8C8C", breakLine: true } },
+                    { text: main, options: { fontSize: r.child ? 7 : 8, color, bold: col.kind === "total" } }], options: opts });
+            } else {
+                row.push({ text: main, options: { ...opts, color, bold: col.kind === "total" } });
+            }
+        });
+        rows.push(row);
+    }
+    const W = 12.9, wNo = 0.3, wName = 2.5;
+    const wCol = (W - wNo - wName) / t.columns.length;
+    const rowH = Math.min(0.38, 5.9 / (t.rows.length + 3));
+    slide.addTable(rows, { x: 0.2, y: 0.75, w: W, colW: [wNo, wName, ...t.columns.map(() => wCol)], rowH, fontFace: "Arial", margin: 0.03, autoPage: false });
+    const note = [`Источник: ${S.base.fileName}`, `данные на ${fmtSerial(payload.date)}`];
+    if (showAm2) note.push("мелко — ранний план (Am2), крупно — опер. план (Am3)");
+    note.push(`обновлено ${fmtDateTime(new Date().toISOString())}`);
+    slide.addText(note.join(" · "), { x: 0.3, y: 7.1, w: 12.7, h: 0.3, fontSize: 8, color: "7F7F7F" });
+    return dropEmptyPoints(await pptx.write({ outputType: "base64" }));
+}
+
+/** Excel: тот же вид — шапка в 2 строки, на работу строка Am2 (серым) и строка опер. плана. */
+async function excelWriteQty(context, ws, payload) {
+    const t = payload.table;
+    const used = ws.getUsedRangeOrNullObject();
+    await context.sync();
+    if (!used.isNullObject) { used.clear(); await context.sync(); }
+    const n = t.columns.length + 3;
+    const head1 = ["№", "Название работы", ""], head2 = ["", "", ""];
+    t.columns.forEach((c) => { head1.push(c.future && !c.wholeYear ? `${c.group} ${String(c.year).slice(2)}` : c.group); head2.push(c.sub); });
+    const values = [[payload.title, ...Array(n - 1).fill("")], [`данные на ${fmtSerial(payload.date)}`, ...Array(n - 1).fill("")], head1, head2];
+    const am2Rows = [];
+    for (const r of t.rows) {
+        if (t.am2) {
+            am2Rows.push(values.length);
+            values.push(["", "", "Ранний план / Am2", ...r.cells.map((c) => (c.am2 === undefined || c.am2 === null ? "" : Math.round(c.am2)))]);
+        }
+        values.push([r.no, `${r.child ? "   " : ""}${r.name}${r.uom ? `, ${r.uom}` : ""}`, t.am2 ? "Опер. план / Am3" : "", ...r.cells.map((c) => (c.v === null ? "" : Math.round(c.v)))]);
+    }
+    const rng = ws.getRangeByIndexes(0, 0, values.length, n);
+    rng.values = values;
+    ws.getRangeByIndexes(4, 3, values.length - 4, n - 3).numberFormat = Array.from({ length: values.length - 4 }, () => Array(n - 3).fill("#,##0;[Red]-#,##0"));
+    const head = ws.getRangeByIndexes(2, 0, 2, n);
+    head.format.fill.color = "#00B0F0";
+    head.format.font.color = "#FFFFFF";
+    head.format.font.bold = true;
+    head.format.wrapText = true;
+    head.format.horizontalAlignment = "Center";
+    ws.getRangeByIndexes(0, 0, 1, 1).format.font.bold = true;
+    ws.getRangeByIndexes(0, 0, 1, 1).format.font.size = 14;
+    ws.getRangeByIndexes(0, 0, 1, 1).format.font.color = "#00B0F0";
+    for (const r of am2Rows) {
+        const g = ws.getRangeByIndexes(r, 2, 1, n - 2).format.font;
+        g.color = "#8C8C8C";
+        g.size = 8;
+    }
+    const cur = t.columns.map((c, i) => (c.current ? i + 3 : -1)).filter((i) => i >= 0);
+    if (cur.length) {
+        const box = ws.getRangeByIndexes(2, cur[0], values.length - 2, cur.length).format.borders;
+        for (const edge of ["EdgeLeft", "EdgeRight", "EdgeTop", "EdgeBottom"]) { const b = box.getItem(edge); b.color = "#C00000"; b.weight = "Thick"; }
+    }
+    ws.getRangeByIndexes(0, 1, 1, 1).format.columnWidth = 220;
+    ws.getRangeByIndexes(0, 3, 1, n - 3).format.columnWidth = 62;
+    ws.freezePanes.freezeRows(4);
+}
+
+/* ---------- Панель: форма таблицы ---------- */
+function renderQtyCard() {
+    const units = qtyUnits();
+    $("qtyNoData").classList.toggle("hidden", !!units.length);
+    $("qtyForm").classList.toggle("hidden", !units.length);
+    if (!units.length) return;
+    const sel = $("qtyUnit");
+    const prev = sel.value;
+    sel.innerHTML = "";
+    for (const u of units) { const o = document.createElement("option"); o.value = u; o.textContent = `Установка ${u}`; sel.append(o); }
+    if (units.includes(prev)) sel.value = prev;
+    onQtyUnitChange();
+}
+
+function onQtyUnitChange() {
+    const unit = $("qtyUnit").value;
+    const dates = qtyDates(unit);
+    const ds = $("qtyDate");
+    ds.innerHTML = "";
+    dates.slice(0, 52).forEach((d, i) => { const o = document.createElement("option"); o.value = d; o.textContent = `на ${fmtSerial(d)}${i ? "" : " (последняя)"}`; ds.append(o); });
+    const works = $("qtyWorks");
+    works.innerHTML = "";
+    for (const s of qtySeries(unit, null)) {
+        const label = document.createElement("label");
+        label.className = `check${s.attrs.Parent ? " child" : ""}`;
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.value = s.key;
+        cb.checked = true;
+        cb.onchange = renderQtyPreview;
+        label.append(cb, document.createTextNode(` ${s.attrs.Name || s.key}`));
+        works.append(label);
+    }
+    $("qtyTitle").value = `ФИЗОБЪЁМЫ ${unit}`;
+    renderQtyPreview();
+}
+
+function qtyFormFromPanel() {
+    const all = [...$("qtyWorks").querySelectorAll("input")];
+    const picked = all.filter((i) => i.checked).map((i) => i.value);
+    return { unit: $("qtyUnit").value, date: Number($("qtyDate").value), am2: $("qtyAm2").checked,
+        keys: picked.length === all.length ? null : picked, title: $("qtyTitle").value.trim() || `ФИЗОБЪЁМЫ ${$("qtyUnit").value}` };
+}
+
+/** Мини-таблица в панели — та же раскладка колонок, что попадёт на слайд/лист. */
+function qtyHtmlTable(payload, limit) {
+    const t = payload.table;
+    const table = document.createElement("table");
+    table.className = "qty-table";
+    const h1 = document.createElement("tr"), h2 = document.createElement("tr");
+    const th = (text, cls) => { const e = document.createElement("th"); e.textContent = text; if (cls) e.className = cls; return e; };
+    h1.append(th(""), th("Работа"));
+    h2.append(th(""), th(""));
+    t.columns.forEach((c, i) => {
+        const prev = t.columns[i - 1];
+        const same = prev && !c.future && prev.group === c.group;
+        h1.append(th(same ? "" : c.future && !c.wholeYear ? `${c.group.slice(0, 3)} ${String(c.year).slice(2)}` : c.group, c.current ? "cur" : ""));
+        h2.append(th(c.sub, c.current ? "cur" : ""));
+    });
+    table.append(h1, h2);
+    for (const r of t.rows.slice(0, limit || t.rows.length)) {
+        const tr = document.createElement("tr");
+        if (r.child) tr.className = "child";
+        const td = (text, cls) => { const e = document.createElement("td"); e.textContent = text; if (cls) e.className = cls; return e; };
+        tr.append(td(r.no), td(`${r.name}${r.uom ? `, ${r.uom}` : ""}`, "name"));
+        r.cells.forEach((c, i) => {
+            const col = t.columns[i];
+            const cell = td("", `${col.current ? "cur" : ""}${col.kind === "delta" && c.v < 0 ? " neg" : ""}`);
+            if (t.am2 && c.am2 !== undefined && c.am2 !== null) { const sm = document.createElement("small"); sm.textContent = fmtQty(c.am2); cell.append(sm, document.createElement("br")); }
+            cell.append(document.createTextNode(fmtQty(c.v)));
+            tr.append(cell);
+        });
+        table.append(tr);
+    }
+    const wrap = div("qty-wrap");
+    wrap.append(table);
+    return wrap;
+}
+
+function renderQtyPreview() {
+    const host = $("qtyPreview");
+    host.innerHTML = "";
+    const f = qtyFormFromPanel();
+    $("qtyCount").textContent = f.keys ? `${f.keys.length}` : "все";
+    if (!f.unit || !f.date || (f.keys && !f.keys.length)) return;
+    host.append(qtyHtmlTable(qtyPayload({ ...f, type: "qty" })));
+}
+
+async function insertQtyTable() {
+    const adapter = getAdapter();
+    if (!adapter) return;
+    const f = qtyFormFromPanel();
+    if (f.keys && !f.keys.length) { showStatus("Отметьте хотя бы одну работу.", "warn"); return; }
+    const c = { id: newId(), kind: "chart", type: "qty", ...f };
+    showStatus("Строю таблицу…", "info");
+    try {
+        const payload = qtyPayload(c);
+        await adapter.insertChart(c, payload);
+        c.last = payload.hash;
+        c.at = new Date().toISOString();
+        c.by = profileName();
+        S.pendingChanges.push({ action: "таблица вставлена", template: itemTitle(c), from: "", to: `${c.unit} на ${fmtSerial(c.date)}` });
+        saveCharts([...readCharts(), c]);
+        await saveSettings();
+        await runDocument(false);
+        showStatus(`Таблица «${c.title}» на ${fmtSerial(c.date)} вставлена. Это слепок на эту дату: «Обновить всё» перестроит её, только если в базе изменятся цифры за эти периоды.`, "ok");
+    } catch (e) {
+        console.error(e);
+        showStatus(`Не удалось вставить таблицу: ${e.message || e}`, "warn");
+    }
+}
+
+function inspectQty(c, reg, docId) {
+    const card = div("card insp");
+    card.append(h4(`📋 ${c.title}`));
+    const payload = payloadFor(c);
+    if (!payload) { card.append(div("insp-note missing", `Физобъёмов установки ${c.unit} нет в загруженной базе.`)); return card; }
+    const stale = payload.hash !== c.last;
+    card.append(div(`insp-note ${stale ? "stale" : "ok"}`, stale ? "Цифры в базе за эти периоды изменились — «Перестроить» или «Обновить всё»." : "Таблица совпадает с базой."));
+    card.append(keyRow({ key: `Qty.${c.unit}.*`, plain: true, value: `Установка ${c.unit} на ${fmtSerial(c.date)}`,
+        meaning: `Работ: ${payload.table.rows.length}; колонки от прошлого месяца до ${payload.table.columns[payload.table.columns.length - 1].group}`, source: "листы KQ базы" }));
+    card.append(div("insp-label", "Цифры таблицы (из базы)"), qtyHtmlTable(payload));
+    const ds = document.createElement("select");
+    for (const d of qtyDates(c.unit).slice(0, 52)) { const o = document.createElement("option"); o.value = d; o.textContent = `на ${fmtSerial(d)}`; ds.append(o); }
+    ds.value = c.date;
+    const am2 = document.createElement("label");
+    am2.className = "check";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = !!c.am2;
+    am2.append(cb, document.createTextNode(" показывать ранний план (Am2)"));
+    card.append(div("insp-label", "Отчётная дата таблицы (слепок)"), ds, am2,
+        btn("btn-primary", "Перестроить таблицу", () => rebuildChart(c.id, { date: Number(ds.value), am2: cb.checked })));
+    card.append(historyBlock(historyFor(reg, docId, itemTitle(c))));
+    return card;
 }
 
 /* ---------- PowerPoint: слайд с диаграммой ---------- */
@@ -1592,6 +1935,7 @@ async function applyTemplate(id, template) {
 }
 
 function inspectChart(c, reg, docId) {
+    if (c.type === "qty") return inspectQty(c, reg, docId);
     const series = seriesByKey(c.seriesKey);
     const card = div("card insp");
     card.append(h4(`📈 ${c.title}`));
@@ -1630,31 +1974,31 @@ function inspectChart(c, reg, docId) {
     title.type = "text";
     title.className = "text-input";
     title.value = c.title;
-    card.append(div("insp-label", "Параметры"), gran, title, btn("btn-primary", "Перестроить график", () => rebuildChart(c.id, gran.value, title.value.trim() || c.title)));
+    card.append(div("insp-label", "Параметры"), gran, title, btn("btn-primary", "Перестроить график", () => rebuildChart(c.id, { gran: gran.value, title: title.value.trim() || c.title })));
     card.append(historyBlock(historyFor(reg, docId, `📈 ${c.title}`)));
     return card;
 }
 
-async function rebuildChart(id, gran, title) {
+async function rebuildChart(id, patch) {
     const charts = readCharts();
     const c = charts.find((x) => x.id === id);
-    const series = c && seriesByKey(c.seriesKey);
-    if (!series) { showStatus("Ряда графика нет в базе.", "warn"); return; }
-    showStatus("Перестраиваю график…", "info");
+    if (!c) return;
+    Object.assign(c, patch);
+    const payload = payloadFor(c);
+    if (!payload) { showStatus("Данных для перестройки нет в базе.", "warn"); return; }
+    showStatus("Перестраиваю…", "info");
     try {
-        c.gran = gran;
-        c.title = title;
-        const payload = chartPayload(c, series);
         await getAdapter().updateChart(c, payload);
         c.last = payload.hash;
         c.at = new Date().toISOString();
         c.by = profileName();
         saveCharts(charts);
         await saveSettings();
-        S.pendingChanges.push({ action: "график перестроен", template: `📈 ${c.title}`, from: "", to: `${GRAN_LABEL[gran]}` });
+        S.pendingChanges.push({ action: c.type === "qty" ? "таблица перестроена" : "график перестроен", template: itemTitle(c), from: "",
+            to: c.type === "qty" ? `на ${fmtSerial(c.date)}` : `${GRAN_LABEL[c.gran]}` });
         await runDocument(false);
         await inspectSelection();
-        showStatus(`График «${c.title}» перестроен.`, "ok");
+        showStatus(`«${c.title}» перестроен(а).`, "ok");
     } catch (e) {
         showStatus(`Не удалось перестроить: ${e.message || e}`, "warn");
     }

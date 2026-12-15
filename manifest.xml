@@ -8,7 +8,7 @@
 
   <!-- Уникальный GUID надстройки -->
   <Id>b29e64e1-2374-4b47-975a-4b95cb181234</Id>
-  <Version>1.0.0.4</Version>
+  <Version>1.0.0.5</Version>
   <ProviderName>Project Controls</ProviderName>
   <DefaultLocale>ru-RU</DefaultLocale>
   <DisplayName DefaultValue="PC Data Bridge" />
@@ -112,19 +112,19 @@
                     <FunctionName>pcChart</FunctionName>
                   </Action>
                 </Control>
-                <Control xsi:type="Button" id="BtnRegistry">
-                  <Label resid="LblRegistry" />
+                <Control xsi:type="Button" id="BtnQty">
+                  <Label resid="LblQty" />
                   <Supertip>
-                    <Title resid="LblRegistry" />
-                    <Description resid="DescRegistry" />
+                    <Title resid="LblQty" />
+                    <Description resid="DescQty" />
                   </Supertip>
                   <Icon>
-                    <bt:Image size="16" resid="IcRegistry16" />
-                    <bt:Image size="32" resid="IcRegistry32" />
-                    <bt:Image size="80" resid="IcRegistry80" />
+                    <bt:Image size="16" resid="IcQty16" />
+                    <bt:Image size="32" resid="IcQty32" />
+                    <bt:Image size="80" resid="IcQty80" />
                   </Icon>
                   <Action xsi:type="ExecuteFunction">
-                    <FunctionName>pcRegistry</FunctionName>
+                    <FunctionName>pcQty</FunctionName>
                   </Action>
                 </Control>
                 <Control xsi:type="Button" id="BtnOpenBridge">
@@ -226,19 +226,19 @@
                     <FunctionName>pcChart</FunctionName>
                   </Action>
                 </Control>
-                <Control xsi:type="Button" id="BtnRegistryPpt">
-                  <Label resid="LblRegistry" />
+                <Control xsi:type="Button" id="BtnQtyPpt">
+                  <Label resid="LblQty" />
                   <Supertip>
-                    <Title resid="LblRegistry" />
-                    <Description resid="DescRegistry" />
+                    <Title resid="LblQty" />
+                    <Description resid="DescQty" />
                   </Supertip>
                   <Icon>
-                    <bt:Image size="16" resid="IcRegistry16" />
-                    <bt:Image size="32" resid="IcRegistry32" />
-                    <bt:Image size="80" resid="IcRegistry80" />
+                    <bt:Image size="16" resid="IcQty16" />
+                    <bt:Image size="32" resid="IcQty32" />
+                    <bt:Image size="80" resid="IcQty80" />
                   </Icon>
                   <Action xsi:type="ExecuteFunction">
-                    <FunctionName>pcRegistry</FunctionName>
+                    <FunctionName>pcQty</FunctionName>
                   </Action>
                 </Control>
                 <Control xsi:type="Button" id="BtnOpenBridgePpt">
@@ -282,9 +282,9 @@
         <bt:Image id="IcChart16" DefaultValue="https://zzakonzz.github.io/MS-Add-in/assets/ribbon/chart-16.png"/>
         <bt:Image id="IcChart32" DefaultValue="https://zzakonzz.github.io/MS-Add-in/assets/ribbon/chart-32.png"/>
         <bt:Image id="IcChart80" DefaultValue="https://zzakonzz.github.io/MS-Add-in/assets/ribbon/chart-80.png"/>
-        <bt:Image id="IcRegistry16" DefaultValue="https://zzakonzz.github.io/MS-Add-in/assets/ribbon/registry-16.png"/>
-        <bt:Image id="IcRegistry32" DefaultValue="https://zzakonzz.github.io/MS-Add-in/assets/ribbon/registry-32.png"/>
-        <bt:Image id="IcRegistry80" DefaultValue="https://zzakonzz.github.io/MS-Add-in/assets/ribbon/registry-80.png"/>
+        <bt:Image id="IcQty16" DefaultValue="https://zzakonzz.github.io/MS-Add-in/assets/ribbon/table-16.png"/>
+        <bt:Image id="IcQty32" DefaultValue="https://zzakonzz.github.io/MS-Add-in/assets/ribbon/table-32.png"/>
+        <bt:Image id="IcQty80" DefaultValue="https://zzakonzz.github.io/MS-Add-in/assets/ribbon/table-80.png"/>
       </bt:Images>
       <bt:Urls>
         <bt:Url id="TaskpaneUrl" DefaultValue="https://zzakonzz.github.io/MS-Add-in/index.html" />
@@ -297,7 +297,7 @@
         <bt:String id="LblUpdate" DefaultValue="Обновить всё" />
         <bt:String id="LblCheck" DefaultValue="Проверить" />
         <bt:String id="LblChart" DefaultValue="График" />
-        <bt:String id="LblRegistry" DefaultValue="Реестр" />
+        <bt:String id="LblQty" DefaultValue="Таблица" />
         <bt:String id="BtnTitle" DefaultValue="Данные КСП: метки и графики" />
       </bt:ShortStrings>
       <bt:LongStrings>
@@ -306,7 +306,7 @@
         <bt:String id="DescUpdate" DefaultValue="Подставить свежие цифры из базы во все метки и перестроить графики документа" />
         <bt:String id="DescCheck" DefaultValue="Показать статусы меток и графиков: совпадает, устарела, изменена вручную, нет в базе. Документ не меняется" />
         <bt:String id="DescChart" DefaultValue="Вставить график прогресса или физобъёмов в стиле КСП с превью" />
-        <bt:String id="DescRegistry" DefaultValue="Реестр отчётов: где какая метка стоит, журнал изменений" />
+        <bt:String id="DescQty" DefaultValue="Вставить таблицу физобъёмов на отчётную дату: прошлый месяц, недели, план, факт, остаток, месяцы и кварталы вперёд" />
       </bt:LongStrings>
     </Resources>
   </VersionOverrides>

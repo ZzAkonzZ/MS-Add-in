@@ -109,3 +109,22 @@ test("ряд без колонки группы: ключ = имя листа; �
     assert.equal(l("Сваи.План").v, 20);
     assert.equal(l("Сваи.Variance").v, -5);
 });
+
+test("таблица физобъёмов: колонки от отчётной даты, Δ и остаток, строки «в т.ч.»", () => {
+    const list = base.series.filter((s) => s.key.startsWith("Qty.ECU."));
+    const t = PC.qtyTable(list, { date: base.reportDate, am2: true });
+    const head = t.columns.map((c) => `${c.group}/${c.sub}`);
+    assert.deepEqual(head.slice(0, 9), ["Всего/", "Ноябрь/Опер план", "Ноябрь/Факт", "04-Дек-26/Опер план", "04-Дек-26/Факт",
+        "11-Дек-26/Опер план", "11-Дек-26/Факт", "11-Дек-26/Δ опер. план", "11-Дек-26/Остаток"]);
+    assert.deepEqual(t.columns.slice(9).map((c) => c.group), ["Декабрь", "Январь", "Февраль", "Март", "2 кв", "3 кв", "4 кв", "2028"]);
+    const mono = t.rows[0];
+    assert.equal(mono.no, "1");
+    assert.equal(mono.cells[0].v, 64173);
+    const plan = mono.cells[5].v, fact = mono.cells[6].v;
+    assert.equal(mono.cells[7].v, fact - plan);
+    assert.equal(mono.cells[8].v, 64173 - fact);
+    assert.equal(mono.cells[5].am2, PC.valueAt(list[0], "Am2 Plan", base.reportDate));
+    const ktg = t.rows.find((r) => /КТГ/.test(r.name));
+    assert.ok(ktg.child && ktg.no === "");
+    assert.equal(t.rows.filter((r) => !r.child).length, 12);
+});

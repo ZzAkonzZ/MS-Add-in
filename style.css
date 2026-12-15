@@ -210,3 +210,18 @@ body { padding: 0; }
 .data-table th { position: sticky; top: 0; background: #F3F2F1; font-weight: 600; }
 .data-table td:first-child, .data-table th:first-child { text-align: left; }
 .insp-hist { display: flex; flex-direction: column; gap: 2px; border-top: 1px dashed #EDEBE9; padding-top: 6px; }
+
+/* ---------- Таблица физобъёмов ---------- */
+.works { display: flex; flex-direction: column; gap: 2px; max-height: 200px; overflow: auto; padding: 4px 0; }
+.works .child { padding-left: 16px; font-style: italic; }
+.qty-wrap { overflow: auto; max-height: 260px; border: 1px solid #EDEBE9; border-radius: 4px; background: #fff; }
+.qty-table { border-collapse: collapse; font-size: 9px; white-space: nowrap; }
+.qty-table th { position: sticky; top: 0; background: #00B0F0; color: #fff; font-weight: 600; padding: 2px 4px; }
+.qty-table tr:nth-child(2) th { top: 15px; font-weight: 400; }
+.qty-table th.cur { background: #002060; }
+.qty-table td { padding: 1px 4px; text-align: right; border-bottom: 1px solid #F3F2F1; vertical-align: bottom; }
+.qty-table td.name { text-align: left; max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
+.qty-table td.cur { background: #FFF5F5; }
+.qty-table td.neg { color: #C00000; }
+.qty-table td small { color: #8C8C8C; font-size: 8px; }
+.qty-table tr.child td { font-style: italic; color: #605E5C; }
