@@ -67,6 +67,12 @@
             <h4>4. Вставить график</h4>
             <select id="chartSeries"></select>
             <div id="chartMeasures" class="measures"></div>
+            <select id="chartGran" title="Шаг по оси дат">
+                <option value="Q">По кварталам</option>
+                <option value="M">По месяцам</option>
+                <option value="W">По неделям (пятницы)</option>
+            </select>
+            <div id="chartPreview" class="chart-preview"></div>
             <input id="chartTitle" type="text" class="text-input" placeholder="Заголовок графика">
             <button id="btnChart" class="btn-primary">Вставить график</button>
             <div class="hint">PowerPoint: новый слайд с диаграммой после текущего (данные диаграммы можно открыть и поправить).

@@ -40,6 +40,7 @@ Office.onReady(async (info) => {
     $("btnClearBase").onclick = onClearBase;
     $("chartSeries").onchange = onChartSeriesChange;
     $("btnChart").onclick = insertChart;
+    $("chartGran").onchange = renderChartPreview;
     $("varSearch").oninput = renderVarList;
     $("btnInsert").onclick = insertSelectedKey;
     $("btnCopy").onclick = copySelectedKey;
@@ -612,6 +613,7 @@ const ExcelAdapter = {
             chart.title.text = payload.title;
             chart.legend.position = Excel.ChartLegendPosition.bottom;
             chart.setPosition("G2", "U26");
+            excelStyleChart(chart, payload);
             ws.activate();
             await context.sync();
             c.sheet = name;
@@ -628,6 +630,7 @@ const ExcelAdapter = {
             if (!chart.isNullObject) {
                 chart.setData(range, Excel.ChartSeriesBy.columns);
                 chart.title.text = payload.title;
+                excelStyleChart(chart, payload);
             }
             await context.sync();
         });
@@ -820,11 +823,16 @@ async function loadTexts(context, shapes) {
  *               При обновлении слайд заменяется новым на том же месте.
  *   Excel: лист с таблицей данных и диаграммой; при обновлении перезаписываются данные.
  * ===================================================================== */
-const MEASURE_COLORS = [
-    [/early|ранн/i, "0078D4"], [/late|поздн/i, "8A8886"], [/forecast|прогноз/i, "CA5010"],
-    [/actual|факт/i, "107C10"], [/plan|план/i, "0078D4"],
-];
-const FALLBACK_COLORS = ["5C2E91", "008575", "C239B3", "986F0B"];
+/* Стиль графиков КСП (как на слайде «ПРОГРЕСС»): цвета и вид линий по роли меры. */
+const KSP_STYLE = {
+    plan: { color: "D0CECE", dash: "solid", label: "Ранний план" },
+    planLate: { color: "A6A6A6", dash: "solid", label: "Поздний план" },
+    actual: { color: "00B0F0", dash: "solid", label: "Факт" },
+    forecast: { color: "00B0F0", dash: "dash", label: "Прогноз" },
+    other: { color: "002060", dash: "solid", label: null },
+    title: "00B0F0", navy: "002060", report: "C00000", calloutFill: "D9D9D9", calloutText: "7F7F7F",
+};
+const GRAN_LABEL = { Q: "Кварталы", M: "Месяцы", W: "Недели" };
 
 function seriesByKey(key) {
     if (!S.base || !S.base.series) return null;
@@ -832,10 +840,13 @@ function seriesByKey(key) {
 }
 
 function seriesLabel(s) {
-    const name = s.attrs["Наименование"] || s.attrs["Name"] || "";
-    const uom = s.attrs["Ед"] || s.attrs["UoM"] || "";
-    return [s.key, name, uom && `(${uom})`].filter(Boolean).join(" ");
+    const name = s.attrs["Name"] || s.attrs["Наименование"] || "";
+    const uom = s.attrs["UoM"] || s.attrs["Ед"] || "";
+    return [s.key, name && `— ${name}`, uom && uom !== "%" && `(${uom})`].filter(Boolean).join(" ");
 }
+
+function styleOf(role) { return KSP_STYLE[role] || KSP_STYLE.other; }
+function displayName(s) { return styleOf(s.role).label || s.name; }
 
 function renderChartSeries() {
     const sel = $("chartSeries");
@@ -857,35 +868,45 @@ function onChartSeriesChange() {
     const box = $("chartMeasures");
     box.innerHTML = "";
     const s = seriesByKey($("chartSeries").value);
-    if (!s) return;
-    const r = PC.roles(s);
+    if (!s) { renderChartPreview(); return; }
     for (const m of s.measures) {
         const label = document.createElement("label");
         label.className = "check";
         const cb = document.createElement("input");
         cb.type = "checkbox";
         cb.value = m;
-        cb.checked = [r.plan, r.actual, r.forecast].includes(m);
+        cb.checked = true;
+        cb.onchange = renderChartPreview;
         label.append(cb, document.createTextNode(` ${m}`));
         box.append(label);
     }
-    const name = s.attrs["Наименование"] || s.key;
-    const uom = s.attrs["Ед"] ? `, ${s.attrs["Ед"]}` : "";
-    $("chartTitle").value = s.measures.some((m) => /%/.test(s.z[m] || "")) ? `${name}: прогресс, накопительно` : `${name}${uom}, накопительно`;
+    const percent = PC.isPercentSeries(s);
+    $("chartGran").value = percent ? "Q" : "M";
+    const name = s.attrs["Name"] || s.attrs["Наименование"] || s.key;
+    const uom = s.attrs["UoM"] || s.attrs["Ед"];
+    $("chartTitle").value = percent ? progressTitle(s.key) : `${name}${uom ? `, ${uom}` : ""} (${s.key})`;
+    renderChartPreview();
 }
 
-function colorFor(measure, i) {
-    const hit = MEASURE_COLORS.find(([re]) => re.test(measure));
-    return hit ? hit[1] : FALLBACK_COLORS[i % FALLBACK_COLORS.length];
+/** Progress.Total → «ПРОГРЕСС ОБЩИЙ (EPC)», Progress.ECU.EPC → «ПРОГРЕСС ECU EPC». */
+function progressTitle(key) {
+    const rest = key.replace(/^Progress\./i, "");
+    return /^total$/i.test(rest) ? "ПРОГРЕСС ОБЩИЙ (EPC)" : `ПРОГРЕСС ${rest.replace(/\./g, " ")}`;
+}
+
+function chartFormFromPanel() {
+    const series = seriesByKey($("chartSeries").value);
+    const measures = [...$("chartMeasures").querySelectorAll("input:checked")].map((i) => i.value);
+    return { series, measures, gran: $("chartGran").value || "Q", title: $("chartTitle").value.trim() };
 }
 
 /** Всё, что нужно для построения графика; hash — чтобы понять, изменились ли данные. */
 function chartPayload(c, series) {
     const measures = c.measures.filter((m) => series.measures.includes(m));
-    const data = PC.chartData(series, measures);
+    const data = PC.chartData(series, measures, { gran: c.gran || "W", reportDate: S.base.reportDate });
     const z = series.z[measures[0]] || "General";
-    const hash = hashText(JSON.stringify([c.title, data.labels, data.series]));
-    return { title: c.title, data, z, hash, reportDate: S.base.reportDate };
+    const hash = hashText(JSON.stringify([c.title, c.gran, data.labels, data.series, data.callout]));
+    return { title: c.title, data, z, percent: /%/.test(z), hash, reportDate: S.base.reportDate };
 }
 
 function hashText(s) {
@@ -894,17 +915,82 @@ function hashText(s) {
     return (h >>> 0).toString(36);
 }
 
+function fmtChartValue(v, payload, signed) {
+    if (v === null || v === undefined) return "—";
+    const text = PC.formatValue({ t: "n", v, z: payload.percent ? "0.0%" : payload.z });
+    return signed && v > 0 ? `+${text}` : text;
+}
+
+/* ---------- Превью в панели (SVG, те же цвета и правила) ---------- */
+function renderChartPreview() {
+    const host = $("chartPreview");
+    host.innerHTML = "";
+    const f = chartFormFromPanel();
+    if (!f.series || !f.measures.length || !S.base) return;
+    const payload = chartPayload({ title: f.title, gran: f.gran, measures: f.measures }, f.series);
+    const { labels, series, reportPos, callout } = payload.data;
+    const n = labels.length;
+    if (!n) return;
+    const W = 300, H = 170, L = 34, R = 6, T = 8, B = 22;
+    const all = series.flatMap((s) => s.values).filter((v) => v !== null);
+    const max = Math.max(...all, 0) || 1;
+    const x = (i) => L + (i + 0.5) * (W - L - R) / n;
+    const y = (v) => T + (1 - v / max) * (H - T - B);
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    svg.setAttribute("class", "preview-svg");
+    const el = (tag, attrs, text) => {
+        const e = document.createElementNS(ns, tag);
+        for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+        if (text !== undefined) e.textContent = text;
+        svg.append(e);
+        return e;
+    };
+    for (let k = 0; k <= 4; k++) {
+        const v = (max * k) / 4;
+        el("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: "#EDEBE9", "stroke-width": 0.6 });
+        el("text", { x: L - 3, y: y(v) + 3, "font-size": 7, "text-anchor": "end", fill: "#605E5C" }, fmtChartValue(v, payload).replace(/,0%$/, "%"));
+    }
+    const every = Math.max(1, Math.ceil(n / 8));
+    labels.forEach((l, i) => { if (i % every === 0) el("text", { x: x(i), y: H - 8, "font-size": 6.5, "text-anchor": "middle", fill: "#605E5C" }, l); });
+    for (const s of series) {
+        const st = styleOf(s.role);
+        let d = "";
+        s.values.forEach((v, i) => { if (v === null) return; d += `${d && s.values[i - 1] !== null ? "L" : "M"}${x(i).toFixed(1)} ${y(v).toFixed(1)}`; });
+        if (d) el("path", { d, fill: "none", stroke: `#${st.color}`, "stroke-width": 2, "stroke-dasharray": st.dash === "dash" ? "5 3" : "none" });
+    }
+    if (reportPos !== null) {
+        const rx = L + (reportPos + 0.5) * (W - L - R) / n;
+        el("line", { x1: rx, x2: rx, y1: T, y2: H - B, stroke: `#${KSP_STYLE.report}`, "stroke-width": 1.2, "stroke-dasharray": "4 3" });
+    }
+    host.append(svg);
+    const legend = document.createElement("div");
+    legend.className = "preview-legend";
+    for (const s of series) {
+        const st = styleOf(s.role);
+        const item = document.createElement("span");
+        const sw = document.createElement("i");
+        sw.style.borderTop = `3px ${st.dash === "dash" ? "dashed" : "solid"} #${st.color}`;
+        item.append(sw, document.createTextNode(displayName(s)));
+        legend.append(item);
+    }
+    host.append(legend);
+    if (callout) {
+        host.append(line(`${callout.date}: ранний план ${fmtChartValue(callout.plan, payload)}, факт ${fmtChartValue(callout.actual, payload)}, откл. ${fmtChartValue(callout.variance, payload, true)}`));
+    }
+}
+
 async function insertChart() {
     const adapter = getAdapter();
     if (!adapter) return;
-    const series = seriesByKey($("chartSeries").value);
-    if (!series) { showStatus("Сначала загрузите базу с рядами (лист с колонкой «Дата»).", "warn"); return; }
-    const measures = [...$("chartMeasures").querySelectorAll("input:checked")].map((i) => i.value);
-    if (!measures.length) { showStatus("Отметьте хотя бы одну меру.", "warn"); return; }
-    const c = { id: newId(), kind: "chart", seriesKey: series.key, measures, title: $("chartTitle").value.trim() || series.key };
+    const f = chartFormFromPanel();
+    if (!f.series) { showStatus("Сначала загрузите базу с рядами (лист с колонкой Date).", "warn"); return; }
+    if (!f.measures.length) { showStatus("Отметьте хотя бы одну меру.", "warn"); return; }
+    const c = { id: newId(), kind: "chart", seriesKey: f.series.key, measures: f.measures, gran: f.gran, title: f.title || f.series.key };
     showStatus("Строю график…", "info");
     try {
-        const payload = chartPayload(c, series);
+        const payload = chartPayload(c, f.series);
         await adapter.insertChart(c, payload);
         c.last = payload.hash;
         c.at = new Date().toISOString();
@@ -954,8 +1040,8 @@ function readCharts() {
 }
 
 function saveCharts(list) {
-    const clean = list.map(({ id, kind, seriesKey, measures, title, slideId, sheet, chartName, last, by, at }) =>
-        ({ id, kind, seriesKey, measures, title, slideId, sheet, chartName, last, by, at }));
+    const clean = list.map(({ id, kind, seriesKey, measures, gran, title, slideId, sheet, chartName, last, by, at }) =>
+        ({ id, kind, seriesKey, measures, gran, title, slideId, sheet, chartName, last, by, at }));
     Office.context.document.settings.set(SETTINGS_CHARTS, clean);
 }
 
@@ -970,31 +1056,83 @@ function loadScript(src) {
     });
 }
 
+/**
+ * Слайд в стиле КСП: заголовок, линии планов/факта/прогноза, таблица значений под графиком (если точек ≤ 24),
+ * красная пунктирная линия отчётной даты с выноской «дата / ранний план / факт / отклонение».
+ */
 async function buildChartSlide(payload) {
     if (!window.PptxGenJS) await loadScript("lib/pptxgen.bundle.js");
     const pptx = new window.PptxGenJS();
     pptx.layout = "LAYOUT_WIDE"; // 13,33 × 7,5 дюйма — стандартный 16:9
     const slide = pptx.addSlide();
-    slide.addText(payload.title, { x: 0.5, y: 0.3, w: 12.33, h: 0.8, fontSize: 26, bold: true, color: "201F1E" });
-    const { series } = payload.data;
-    const labels = payload.data.labels.map((l) => l.replace(/^(\d\d\.\d\d\.)\d\d(\d\d)$/, "$1$2")); // 05.01.26
-    const percent = /%/.test(payload.z);
-    slide.addChart(pptx.ChartType.line, series.map((s) => ({ name: s.name, labels, values: s.values })), {
-        x: 0.5, y: 1.2, w: 12.33, h: 5.5,
-        chartColors: series.map((s, i) => colorFor(s.name, i)),
-        lineDataSymbol: "none",
-        lineSize: 2,
-        showLegend: true, legendPos: "b", legendFontSize: 12,
-        catAxisLabelFontSize: 10, valAxisLabelFontSize: 10,
-        catAxisLabelFrequency: Math.max(1, Math.ceil(labels.length / 12)),
-        valAxisLabelFormatCode: percent ? "0%" : "#,##0",
-        valGridLine: { color: "E1DFDD", size: 0.5 },
+    slide.addText(payload.title, { x: 0.4, y: 0.2, w: 12.5, h: 0.6, fontSize: 24, bold: true, color: KSP_STYLE.title, fontFace: "Arial" });
+
+    const { labels, series, reportPos, callout } = payload.data;
+    const n = labels.length;
+    const table = n <= 24;
+    const fmt = payload.percent ? "0.0%" : (PC.excelNumberFormat({ t: "n", z: payload.z }) || "#,##0");
+    const frame = { x: 0.4, y: 0.9, w: 12.5, h: 6.1 };
+    const plot = table ? { x: 0.12, y: 0.04, w: 0.86, h: 0.62 } : { x: 0.07, y: 0.04, w: 0.91, h: 0.80 };
+    const solid = series.filter((s) => styleOf(s.role).dash !== "dash");
+    const dashed = series.filter((s) => styleOf(s.role).dash === "dash");
+    const toData = (list) => list.map((s) => ({ name: displayName(s), labels, values: s.values }));
+    const axis = payload.percent ? { valAxisLabelFormatCode: "0%", valAxisMaxVal: 1, valAxisMajorUnit: 0.2 } : { valAxisLabelFormatCode: fmt };
+    const layer = (list, dash) => ({
+        type: pptx.ChartType.line,
+        data: toData(list),
+        options: { chartColors: list.map((s) => styleOf(s.role).color), lineSize: 3, lineDataSymbol: "none", lineDash: dash, dataTableFormatCode: fmt, dataLabelFormatCode: fmt, ...axis },
     });
+    const layers = [];
+    if (solid.length) layers.push(layer(solid, "solid"));
+    if (dashed.length) layers.push(layer(dashed, "dash"));
+    const common = {
+        ...frame,
+        layout: plot,
+        catAxisLabelFontSize: 10, valAxisLabelFontSize: 10, catAxisLabelColor: "404040", valAxisLabelColor: "404040",
+        ...axis, valAxisMinVal: 0,
+        valGridLine: { color: "D9D9D9", size: 0.5 },
+        catAxisLabelFrequency: table ? 1 : Math.max(1, Math.ceil(n / 12)),
+        showLegend: !table, legendPos: "b", legendFontSize: 11,
+        showDataTable: table, showDataTableKeys: true, showDataTableHorzBorder: true, showDataTableVertBorder: true,
+        showDataTableOutline: true, dataTableFontSize: 10, dataTableFormatCode: fmt,
+    };
+    if (layers.length === 1) slide.addChart(layers[0].type, layers[0].data, { ...common, ...layers[0].options });
+    else slide.addChart(layers, common);
+
+    if (reportPos !== null && callout) {
+        const px = frame.x + plot.x * frame.w, pw = plot.w * frame.w;
+        const py = frame.y + plot.y * frame.h, ph = plot.h * frame.h;
+        const lx = px + (reportPos + 0.5) * pw / n;
+        slide.addShape(pptx.ShapeType.line, { x: lx, y: py, w: 0, h: ph, line: { color: KSP_STYLE.report, width: 2.25, dashType: "dash" } });
+        const bw = 3.6, bh = 1.3;
+        const left = lx - bw - 0.6 > px;
+        const bx = left ? lx - bw - 0.6 : lx + 0.6;
+        const by = py + 0.35;
+        slide.addShape(pptx.ShapeType.line, { x: left ? bx + bw : lx, y: by + bh / 2, w: 0.6, h: 0, line: { color: KSP_STYLE.report, width: 2.25 } });
+        slide.addText([
+            { text: callout.date, options: { bold: true, fontSize: 16, color: KSP_STYLE.navy, breakLine: true } },
+            { text: `Ранний план: ${fmtChartValue(callout.plan, payload)}`, options: { fontSize: 12, color: KSP_STYLE.calloutText, breakLine: true } },
+            { text: `Факт: ${fmtChartValue(callout.actual, payload)}`, options: { fontSize: 12, color: KSP_STYLE.actual.color, breakLine: true } },
+            { text: `Откл. (факт-ран.план): ${fmtChartValue(callout.variance, payload, true)}`, options: { fontSize: 12, color: KSP_STYLE.calloutText } },
+        ], { x: bx, y: by, w: bw, h: bh, fill: { color: KSP_STYLE.calloutFill }, margin: 6, valign: "top", fontFace: "Arial" });
+    }
+
     const parts = [`Источник: ${S.base.fileName}`];
     if (payload.reportDate) parts.push(`данные на ${fmtSerial(payload.reportDate)}`);
+    parts.push(GRAN_LABEL[payload.data.gran] || "");
     parts.push(`обновлено ${fmtDateTime(new Date().toISOString())}`);
-    slide.addText(parts.join(" · "), { x: 0.5, y: 6.85, w: 12.33, h: 0.4, fontSize: 10, color: "605E5C" });
-    return pptx.write({ outputType: "base64" });
+    slide.addText(parts.filter(Boolean).join(" · "), { x: 0.4, y: 7.05, w: 12.5, h: 0.35, fontSize: 9, color: "7F7F7F" });
+    return dropEmptyPoints(await pptx.write({ outputType: "base64" }));
+}
+
+/** Пустые значения PptxGenJS пишет как <c:v></c:v>; убираем такие точки, чтобы была «дыра», а не ноль. */
+async function dropEmptyPoints(b64) {
+    const zip = await window.JSZip.loadAsync(b64, { base64: true });
+    for (const name of Object.keys(zip.files).filter((n) => /^ppt\/charts\/chart\d+\.xml$/.test(n))) {
+        const xml = await zip.file(name).async("string");
+        zip.file(name, xml.replace(/<c:pt idx="\d+"><c:v><\/c:v><\/c:pt>/g, ""));
+    }
+    return zip.generateAsync({ type: "base64" });
 }
 
 /** Вставляет слайд(ы) из base64 после afterSlideId и возвращает id нового слайда. */
@@ -1028,7 +1166,7 @@ async function pptInsertSlide(b64, afterSlideId) {
 /* ---------- Excel: лист с данными и диаграммой ---------- */
 function chartTableValues(payload) {
     const { labels, series } = payload.data;
-    const rows = [["", ...series.map((s) => s.name)]];
+    const rows = [["", ...series.map((s) => displayName(s))]];
     labels.forEach((l, i) => rows.push([l, ...series.map((s) => (s.values[i] === null ? "" : s.values[i]))]));
     return rows;
 }
@@ -1045,6 +1183,18 @@ async function excelWriteChartData(context, ws, payload) {
     range.values = rows;
     ws.getRangeByIndexes(0, 0, 1, rows[0].length).format.font.bold = true;
     return range;
+}
+
+/** Цвета и пунктир как на слайде КСП; отчётная дата — во второй строке заголовка. */
+function excelStyleChart(chart, payload) {
+    payload.data.series.forEach((s, i) => {
+        const st = styleOf(s.role);
+        const line = chart.series.getItemAt(i).format.line;
+        line.color = `#${st.color}`;
+        try { line.lineStyle = st.dash === "dash" ? Excel.ChartLineStyle.dash : Excel.ChartLineStyle.continuous; } catch (e) { /* старые версии */ }
+    });
+    const c = payload.data.callout;
+    if (c) chart.title.text = `${payload.title}\n${c.date}: ранний план ${fmtChartValue(c.plan, payload)}, факт ${fmtChartValue(c.actual, payload)}, откл. ${fmtChartValue(c.variance, payload, true)}`;
 }
 
 function excelSheetName(base, existing) {

@@ -138,3 +138,9 @@ input[type="search"], .field input {
 .status.warn { color: #a4262c; }
 
 .measures { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.chart-preview { margin: 6px 0; font-size: 11px; color: #605E5C; }
+.chart-preview:empty { display: none; }
+.preview-svg { width: 100%; height: auto; background: #fff; border: 1px solid #EDEBE9; border-radius: 4px; }
+.preview-legend { display: flex; flex-wrap: wrap; gap: 2px 10px; margin: 4px 0; }
+.preview-legend span { display: inline-flex; align-items: center; gap: 4px; }
+.preview-legend i { display: inline-block; width: 18px; }

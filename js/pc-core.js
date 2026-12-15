@@ -90,11 +90,12 @@
     /* ---------- Временные ряды (прогресс, физобъёмы) ---------- */
     const DATE_HEADERS = /^(дата|date)$/i;
     const SERIES_GROUP_HEADERS = /^(kq|код|код kq|key|ключ|показатель|объект|проект|project|дисциплина|discipline)$/i;
-    const REPORT_DATE_NAMES = /^(отч[её]тная[ _]?дата|report[ _]?date|дата[ _]?актуализации|data[ _]?date)$/i;
+    const REPORT_DATE_NAMES = [/^(отч[её]тная[ _]?дата|report[ _]?date)$/i, /^(дата[ _]?актуализации|data[ _]?date)$/i];
     const ACTUAL_RE = /actual|факт/i;
     const FORECAST_RE = /forecast|прогноз/i;
     const PLAN_RE = /plan|план/i;
     const EARLY_RE = /early|ранн/i;
+    const LATE_RE = /late|поздн/i;
 
     function dateSerial(y, m, d) { return (Date.UTC(y, m - 1, d) - Date.UTC(1899, 11, 30)) / 86400000; }
 
@@ -140,15 +141,43 @@
         return measures.length ? { dateCol, groups, measures, attrs } : null;
     }
 
-    function readSeries(sheet, spec, out) {
+    /* Лист-справочник рядов (Index): Sheet | Tag [| Name | UoM | Total] — метки не зависят от названий листов. */
+    const INDEX_SHEET_HEADERS = /^(sheet|лист)$/i;
+    const INDEX_TAG_HEADERS = /^(tag|метка)$/i;
+    const INDEX_ATTRS = [[/^(name|наименование)$/i, "Name"], [/^(uom|ед|ед\.? ?изм\.?|unit)$/i, "UoM"]];
+    const INDEX_TOTAL_HEADERS = /^(total|всего|итого)$/i;
+
+    function readIndexSheet(sheet) {
+        const header = (sheet.rows[0] || []).map((c) => cellText(c));
+        const cs = header.findIndex((h) => INDEX_SHEET_HEADERS.test(h));
+        const ct = header.findIndex((h) => INDEX_TAG_HEADERS.test(h));
+        if (cs < 0 || ct < 0) return null;
+        const ctot = header.findIndex((h) => INDEX_TOTAL_HEADERS.test(h));
+        const attrCols = [];
+        header.forEach((h, c) => { const hit = INDEX_ATTRS.find(([re]) => re.test(h)); if (hit) attrCols.push([c, hit[1]]); });
+        const map = new Map();
+        for (let r = 1; r < sheet.rows.length; r++) {
+            const row = sheet.rows[r] || [];
+            const sh = cellText(row[cs]), tag = cellText(row[ct]);
+            if (!sh || !tag) continue;
+            const attrs = {};
+            for (const [c, name] of attrCols) { const t = cellText(row[c]); if (t) attrs[name] = t; }
+            const tot = ctot >= 0 ? row[ctot] : null;
+            map.set(sh.toLowerCase(), { tag, attrs, total: tot && tot.t === "n" ? tot.v : null, totalZ: tot && tot.z });
+        }
+        return map;
+    }
+
+    function readSeries(sheet, spec, out, mapping) {
         for (let r = 1; r < sheet.rows.length; r++) {
             const row = sheet.rows[r] || [];
             const d = toSerial(row[spec.dateCol]);
             if (d === null) continue;
-            const key = spec.groups.map(([c]) => cellText(row[c])).filter(Boolean).join(".") || sheet.name;
+            const key = mapping ? mapping.tag : (spec.groups.map(([c]) => cellText(row[c])).filter(Boolean).join(".") || sheet.name);
             let s = out.get(key.toLowerCase());
             if (!s) {
-                s = { key, sheet: sheet.name, measures: spec.measures.map(([, h]) => h), attrs: {}, z: {}, byDate: new Map() };
+                s = { key, sheet: sheet.name, measures: spec.measures.map(([, h]) => h), attrs: { ...(mapping ? mapping.attrs : {}) },
+                    total: mapping ? mapping.total : null, z: {}, byDate: new Map() };
                 out.set(key.toLowerCase(), s);
             }
             for (const [c, h] of spec.attrs) {
@@ -168,7 +197,7 @@
 
     function finishSeries(s) {
         const points = [...s.byDate.entries()].sort((a, b) => a[0] - b[0]).map(([d, v]) => ({ d, v }));
-        return { key: s.key, sheet: s.sheet, measures: s.measures, attrs: s.attrs, z: s.z, points };
+        return { key: s.key, sheet: s.sheet, measures: s.measures, attrs: s.attrs, total: s.total, z: s.z, points };
     }
 
     /** Значение меры на дату: последнее непустое значение на эту дату или раньше. */
@@ -181,45 +210,160 @@
         return out;
     }
 
+    /** Предыдущее непустое значение меры до точки, на которую приходится date (для «за неделю»). */
+    function previousValue(series, measure, date) {
+        let last = null, prev = null;
+        for (const p of series.points) {
+            if (date !== null && date !== undefined && p.d > date) break;
+            if (typeof p.v[measure] === "number") { prev = last; last = p.v[measure]; }
+        }
+        return prev;
+    }
+
     function findMeasure(series, re, notRe) {
         return series.measures.find((m) => re.test(m) && !(notRe && notRe.test(m))) || null;
     }
 
-    /** Какие меры ряда — план (ранний первым), факт, прогноз. */
+    /** Какие меры ряда — план ранний/поздний, факт, прогноз. */
     function roles(series) {
         const plans = series.measures.filter((m) => PLAN_RE.test(m) && !FORECAST_RE.test(m));
         plans.sort((a, b) => (EARLY_RE.test(b) ? 1 : 0) - (EARLY_RE.test(a) ? 1 : 0));
-        return { plan: plans[0] || null, actual: findMeasure(series, ACTUAL_RE), forecast: findMeasure(series, FORECAST_RE) };
+        return {
+            plan: plans[0] || null,
+            planLate: plans.find((m) => LATE_RE.test(m)) || null,
+            actual: findMeasure(series, ACTUAL_RE),
+            forecast: findMeasure(series, FORECAST_RE),
+        };
     }
 
-    /** Производные переменные ряда на отчётную дату. */
+    function roleOf(series, measure) {
+        const r = roles(series);
+        if (measure === r.actual) return "actual";
+        if (measure === r.forecast) return "forecast";
+        if (measure === r.planLate) return "planLate";
+        if (measure === r.plan) return "plan";
+        return "other";
+    }
+
+    function isPercentSeries(series) {
+        return series.measures.some((m) => /%/.test(series.z[m] || ""));
+    }
+
+    function seriesTotal(series) {
+        if (typeof series.total === "number") return series.total;
+        const r = roles(series);
+        return r.plan ? valueAt(series, r.plan, null) : null;
+    }
+
+    /**
+     * Производные переменные ряда на дату (как в базе, по-английски):
+     *   <ряд>.<Мера>  · Total (объём всего) · Variance (Actual − Plan Early) · Weekly (Actual за последнюю неделю)
+     *   Pct (Actual / Total) и Remaining (Total − Actual) — для физобъёмов · Name, UoM — атрибуты.
+     */
     function seriesVariables(series, date) {
         const out = [];
         const num = (key, v, z) => { if (typeof v === "number" && Number.isFinite(v)) out.push([key, { t: "n", v, z: z || null }]); };
-        for (const m of series.measures) {
-            num(`${series.key}.${m}`, valueAt(series, m, date), series.z[m]);
-            num(`${series.key}.${m}.Итого`, valueAt(series, m, null), series.z[m]);
-        }
+        for (const m of series.measures) num(`${series.key}.${m}`, valueAt(series, m, date), series.z[m]);
         const r = roles(series);
-        const total = r.plan ? valueAt(series, r.plan, null) : null;
+        const zA = series.z[r.actual] || series.z[r.plan];
+        const total = seriesTotal(series);
         const actual = r.actual ? valueAt(series, r.actual, date) : null;
         const plan = r.plan ? valueAt(series, r.plan, date) : null;
-        if (actual !== null && total) num(`${series.key}.Прогресс`, actual / total, "0%");
-        if (actual !== null && plan !== null) num(`${series.key}.Отклонение`, actual - plan, series.z[r.actual]);
+        num(`${series.key}.Total`, total, zA);
+        if (actual !== null && plan !== null) num(`${series.key}.Variance`, actual - plan, zA);
+        if (actual !== null) {
+            const prev = previousValue(series, r.actual, date);
+            if (prev !== null) num(`${series.key}.Weekly`, actual - prev, zA);
+            if (!isPercentSeries(series) && total) {
+                num(`${series.key}.Pct`, actual / total, "0.0%");
+                num(`${series.key}.Remaining`, total - actual, zA);
+            }
+        }
         for (const [h, t] of Object.entries(series.attrs)) out.push([`${series.key}.${h}`, { t: "s", v: t }]);
         return out;
     }
 
-    /** Данные для графика: подписи-даты и значения выбранных мер (null — нет значения). */
+    /* ---------- Данные для графика: недели, месяцы или кварталы ---------- */
+    const MONTHS_SHORT = ["Янв", "Фев", "Мар", "Апр", "Май", "Июн", "Июл", "Авг", "Сен", "Окт", "Ноя", "Дек"];
+    const MONTHS_FULL = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"];
+
+    function ymd(serial) {
+        const d = serialToDate(serial);
+        return [d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate()];
+    }
+
+    function periodEnds(first, last, gran) {
+        const [y0, m0] = ymd(first);
+        const [y1, m1] = ymd(last);
+        const step = gran === "Q" ? 3 : 1;
+        let y = y0, m = gran === "Q" ? Math.ceil(m0 / 3) * 3 : m0;
+        const out = [];
+        while (y < y1 || (y === y1 && m <= (gran === "Q" ? Math.ceil(m1 / 3) * 3 : m1))) {
+            out.push(dateSerial(y, m + 1, 0)); // последний день месяца m
+            m += step;
+            if (m > 12) { m -= 12; y++; }
+        }
+        return out;
+    }
+
+    function periodLabel(serial, gran) {
+        const [y, m, d] = ymd(serial);
+        const yy = String(y).slice(2);
+        if (gran === "Q") return `${Math.ceil(m / 3)}кв ${yy}`;
+        if (gran === "M") return `${MONTHS_SHORT[m - 1]} ${yy}`;
+        return `${pad(d)}.${pad(m)}.${yy}`;
+    }
+
+    /** «04 Декабрь 2026» — как в выноске на графике КСП. */
+    function longDate(serial) {
+        const [y, m, d] = ymd(serial);
+        return `${pad(d)} ${MONTHS_FULL[m - 1]} ${y}`;
+    }
+
+    /**
+     * opts: { gran: "W"|"M"|"Q", reportDate }
+     * Факт — только до отчётной даты, прогноз — после неё; прогноз начинается от последней точки факта.
+     */
     function chartData(series, measures, opts) {
-        const from = opts && opts.from != null ? opts.from : -Infinity;
-        const to = opts && opts.to != null ? opts.to : Infinity;
-        const pts = series.points.filter((p) => p.d >= from && p.d <= to && measures.some((m) => typeof p.v[m] === "number"));
-        return {
-            dates: pts.map((p) => p.d),
-            labels: pts.map((p) => formatDate(serialToDate(p.d))),
-            series: measures.map((m) => ({ name: m, values: pts.map((p) => (typeof p.v[m] === "number" ? p.v[m] : null)) })),
-        };
+        const gran = (opts && opts.gran) || "W";
+        const rd = opts && opts.reportDate != null ? opts.reportDate : null;
+        const pts = series.points.filter((p) => measures.some((m) => typeof p.v[m] === "number"));
+        if (!pts.length) return { gran, labels: [], ends: [], series: measures.map((m) => ({ name: m, role: roleOf(series, m), values: [] })), reportPos: null, callout: null };
+        const ends = gran === "W" ? pts.map((p) => p.d) : periodEnds(pts[0].d, pts[pts.length - 1].d, gran);
+        const out = measures.map((m) => {
+            const role = roleOf(series, m);
+            const values = ends.map((e) => {
+                if (role === "actual" && rd !== null && e > rd) return null;
+                if (role === "forecast" && rd !== null && e <= rd) return null;
+                if (gran === "W") { const p = pts.find((q) => q.d === e); return p && typeof p.v[m] === "number" ? p.v[m] : null; }
+                return valueAt(series, m, e);
+            });
+            return { name: m, role, values };
+        });
+        const act = out.find((s) => s.role === "actual");
+        const fc = out.find((s) => s.role === "forecast");
+        if (act && fc) { // прогноз продолжает факт без разрыва
+            const i = act.values.reduce((acc, v, k) => (v !== null ? k : acc), -1);
+            if (i >= 0) fc.values[i] = act.values[i];
+        }
+        let reportPos = null, callout = null;
+        if (rd !== null) {
+            const k = ends.findIndex((e) => e >= rd);
+            if (k === 0) reportPos = 0;
+            else if (k > 0) reportPos = k - 1 + (rd - ends[k - 1]) / (ends[k] - ends[k - 1]);
+            const r = roles(series);
+            const plan = r.plan ? valueAt(series, r.plan, rd) : null;
+            const actual = r.actual ? valueAt(series, r.actual, rd) : null;
+            callout = { date: longDate(rd), plan, actual, variance: plan !== null && actual !== null ? actual - plan : null, z: series.z[r.actual] || series.z[r.plan] || null };
+        }
+        return { gran, labels: ends.map((e) => periodLabel(e, gran)), ends, series: out, reportPos, callout };
+    }
+
+    function isoWeek(serial) {
+        const d = serialToDate(serial);
+        const t = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+        t.setUTCDate(t.getUTCDate() + 4 - (t.getUTCDay() || 7));
+        return Math.ceil(((t - Date.UTC(t.getUTCFullYear(), 0, 1)) / 86400000 + 1) / 7);
     }
 
     /* ---------- Переменные ---------- */
@@ -246,11 +390,20 @@
         // 2–3. Листы
         const tables = [];
         const rawSeries = new Map();
+        const index = new Map();
+        const indexSheets = new Set();
         for (const sheet of book.sheets) {
+            const m = readIndexSheet(sheet);
+            if (!m) continue;
+            indexSheets.add(sheet);
+            for (const [k, v] of m) index.set(k, v);
+        }
+        for (const sheet of book.sheets) {
+            if (indexSheets.has(sheet)) continue;
             const spec = detectSeriesSheet(sheet);
             if (spec) {
                 const before = rawSeries.size;
-                readSeries(sheet, spec, rawSeries);
+                readSeries(sheet, spec, rawSeries, index.get(sheet.name.toLowerCase()));
                 tables.push({ sheet: sheet.name, rows: rawSeries.size - before, columns: spec.measures.map(([, h]) => h), kind: "series" });
                 continue;
             }
@@ -284,8 +437,10 @@
         // Ряды: отчётная дата — из именованной ячейки/показателя, иначе последняя дата с фактом
         const series = [...rawSeries.values()].map(finishSeries);
         let reportDate = null;
-        for (const v of vars.values()) {
-            if (REPORT_DATE_NAMES.test(v.key.replace(/\s+/g, " ")) && v.t === "n") { reportDate = Math.floor(v.v); break; }
+        for (const re of REPORT_DATE_NAMES) {
+            for (const v of vars.values()) {
+                if (reportDate === null && re.test(v.key.replace(/\s+/g, " ")) && v.t === "n") reportDate = Math.floor(v.v);
+            }
         }
         if (reportDate === null && series.length) {
             for (const s of series) {
@@ -293,6 +448,10 @@
                 for (const p of s.points) if (a && typeof p.v[a] === "number" && (reportDate === null || p.d > reportDate)) reportDate = p.d;
             }
             if (reportDate !== null) add("ОтчетнаяДата", { t: "n", v: reportDate, z: "dd.mm.yyyy" }, "последняя дата с фактом");
+        }
+        if (reportDate !== null) {
+            add("ReportDate", { t: "n", v: reportDate, z: "dd.mm.yyyy" }, "отчётная дата");
+            add("ReportWeek", { t: "s", v: `W ${isoWeek(reportDate)}` }, "отчётная неделя");
         }
         for (const s of series) {
             for (const [key, cell] of seriesVariables(s, reportDate)) add(key, cell, `ряд ${s.sheet}: ${s.key}`);
@@ -375,6 +534,6 @@
     root.PC = {
         buildVariables, render, placeholders, hasPlaceholders, formatValue, excelNumberFormat,
         sameValue, makeLookup, formatDate, isDateFormat, chartData, roles, valueAt, toSerial,
-        serialToDate,
+        serialToDate, isPercentSeries, longDate, seriesTotal,
     };
 })(typeof globalThis !== "undefined" ? globalThis : this);

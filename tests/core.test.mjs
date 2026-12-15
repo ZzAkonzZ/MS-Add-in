@@ -16,8 +16,9 @@ const lookup = PC.makeLookup(base.vars, base.series);
 const ctx = { lookup, builtins: { _source: "KSP_base_sample.xlsx" } };
 
 test("читает листы и именованные ячейки", () => {
-    assert.deepEqual(book.sheets.map((s) => s.name), ["Показатели", "Projects", "KspTasks", "Инфо", "Физобъемы", "Прогресс"]);
-    assert.equal(book.names[0].name, "ДатаАктуализации");
+    const names = book.sheets.map((s) => s.name);
+    for (const n of ["Показатели", "Projects", "KspTasks", "Инфо", "Index", "PRG TOTAL", "PRG ECU EPC", "PE-UIO KQ-02-00"]) assert.ok(names.includes(n), n);
+    assert.ok(book.names.some((n) => n.name === "ОтчетнаяДата"));
     assert.ok(base.count > 500, `переменных: ${base.count}`);
 });
 
@@ -60,38 +61,57 @@ test("CSV с ; и кавычками", () => {
     assert.equal(l("base[B].Значение").text, 'x "y"');
 });
 
-test("ряды: физобъёмы и прогресс на отчётную дату", () => {
-    assert.equal(base.series.length, 8);
-    assert.equal(base.reportDate, PC.toSerial("01.11.2026"));
-    const kq = base.series.find((s) => s.key === "PE-UIO.СМР.KQ-29-00");
-    assert.deepEqual(kq.measures, ["Plan Early", "Plan Late", "Actual", "Forecast"]);
-    assert.equal(kq.points.length, 82);
-    assert.equal(lookup("PE-UIO.СМР.KQ-29-00.Ед").text, "шт");
-    assert.equal(lookup("PE-UIO.СМР.KQ-29-00.Plan Early.Итого").v, 3200);
-    const act = lookup("PE-UIO.СМР.KQ-29-00.Actual").v;
+test("ряды: прогресс по уровням и установкам", () => {
+    assert.equal(base.series.length, 17);
+    assert.equal(base.reportDate, PC.toSerial("04.12.2026"));
+    assert.equal(lookup("ReportDate").text, "04.12.2026");
+    assert.equal(lookup("ReportWeek").text, "W 49");
+    for (const k of ["Progress.Total", "Progress.ECU.EPC", "Progress.ECU.E", "Progress.PE-UIO.C"]) assert.ok(lookup(`${k}.Actual`), k);
+    const t = base.series.find((s) => s.key === "Progress.Total");
+    assert.deepEqual(t.measures, ["Plan Early", "Plan Late", "Actual", "Forecast"]);
+    assert.ok(PC.isPercentSeries(t));
+    assert.match(lookup("Progress.Total.Actual").text, /^\d+,\d%$/);
+    const v = lookup("Progress.Total.Variance").v;
+    assert.ok(Math.abs(v - (lookup("Progress.Total.Actual").v - lookup("Progress.Total.Plan Early").v)) < 1e-9);
+    assert.equal(lookup("Progress.Total.Pct"), undefined); // для процентов Pct не нужен
+});
+
+test("ряды: физобъёмы KQ на отчётную дату", () => {
+    const kq = base.series.find((s) => s.key === "PE-UIO.KQ-02-00");
+    assert.equal(kq.points.length, 209);
+    assert.equal(lookup("PE-UIO.KQ-02-00.UoM").text, "шт");
+    assert.equal(lookup("PE-UIO.KQ-02-00.Name").text, "Сваи");
+    assert.equal(lookup("PE-UIO.KQ-02-00.Total").v, 3200);
+    const act = lookup("PE-UIO.KQ-02-00.Actual").v;
     assert.equal(act, PC.valueAt(kq, "Actual", base.reportDate));
-    assert.equal(lookup("PE-UIO.СМР.KQ-29-00.Прогресс").v, act / 3200);
-    assert.match(lookup("PE-UIO.Actual").text, /^\d+,\d%$/);
-    assert.ok(lookup("PE-UIO.Отклонение").v < 0);
+    assert.equal(lookup("PE-UIO.KQ-02-00.Pct").v, act / 3200);
+    assert.equal(lookup("PE-UIO.KQ-02-00.Remaining").v, 3200 - act);
+    assert.ok(lookup("PE-UIO.KQ-02-00.Weekly").v >= 0);
 });
 
 test("ряды: значение на другую дату через @", () => {
-    const early = lookup("PE-UIO.СМР.KQ-29-00.Actual@31.07.2026");
-    assert.ok(early && early.v > 0 && early.v < lookup("PE-UIO.СМР.KQ-29-00.Actual").v);
-    assert.equal(lookup("PE-UIO.СМР.KQ-29-00.Actual@2026-07-31").v, early.v);
-    assert.equal(lookup("PE-UIO.СМР.KQ-29-00.Actual@01.01.2020"), undefined);
-    assert.equal(PC.render("{{PE-UIO.Actual@01.06.2026|0%}}", ctx).text, "11%");
+    const early = lookup("PE-UIO.KQ-02-00.Actual@31.07.2026");
+    assert.ok(early && early.v > 0 && early.v < lookup("PE-UIO.KQ-02-00.Actual").v);
+    assert.equal(lookup("PE-UIO.KQ-02-00.Actual@2026-07-31").v, early.v);
+    assert.equal(lookup("PE-UIO.KQ-02-00.Actual@01.01.2020"), undefined);
 });
 
-test("ряды: данные для графика", () => {
-    const kq = base.series.find((s) => s.key === "PE-UIO.СМР.KQ-29-00");
-    const d = PC.chartData(kq, ["Plan Early", "Actual", "Forecast"]);
-    assert.equal(d.labels[0], "05.01.2026");
-    assert.equal(d.series.length, 3);
-    const actual = d.series[1].values, forecast = d.series[2].values;
+test("ряды: данные для графика по кварталам", () => {
+    const t = base.series.find((s) => s.key === "Progress.Total");
+    const d = PC.chartData(t, t.measures, { gran: "Q", reportDate: base.reportDate });
+    assert.equal(d.labels.length, 16);
+    assert.equal(d.labels[0], "1кв 25");
+    assert.equal(d.labels[15], "4кв 28");
+    assert.deepEqual(d.series.map((s) => s.role), ["plan", "planLate", "actual", "forecast"]);
+    const actual = d.series[2].values, forecast = d.series[3].values;
     const last = actual.findLastIndex((v) => v !== null);
     assert.equal(forecast[last], actual[last]); // прогноз начинается от факта
     assert.equal(actual[last + 1], null);
+    assert.ok(d.reportPos > 6 && d.reportPos < 8);
+    assert.equal(d.callout.date, "04 Декабрь 2026");
+    assert.ok(Math.abs(d.callout.variance - (d.callout.actual - d.callout.plan)) < 1e-9);
+    const w = PC.chartData(t, ["Plan Early", "Actual"], { gran: "W", reportDate: base.reportDate });
+    assert.equal(w.labels.length, 209);
 });
 
 test("ряд без колонки группы: ключ = имя листа; дата текстом", () => {
@@ -102,6 +122,5 @@ test("ряд без колонки группы: ключ = имя листа; �
     assert.equal(l("ОтчетнаяДата").text, "12.01.2026");
     assert.equal(l("Сваи.Факт").v, 15);
     assert.equal(l("Сваи.План").v, 20);
-    assert.equal(l("Сваи.Отклонение").v, -5);
-    assert.equal(l("Сваи.Прогресс").v, 0.5);
+    assert.equal(l("Сваи.Variance").v, -5);
 });

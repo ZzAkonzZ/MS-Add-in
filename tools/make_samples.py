@@ -83,74 +83,102 @@ info["B1"].number_format = "DD.MM.YYYY"
 info["A2"], info["B2"] = "Источник", "Выгрузка КСП (тестовые данные)"
 wb.defined_names["ДатаАктуализации"] = DefinedName("ДатаАктуализации", attr_text="'Инфо'!$B$1")
 
-# ---------- Временные ряды: физобъёмы по KQ и общий прогресс (накопительно, по неделям) ----------
+# ---------- Временные ряды в структуре базы КСП (накопительно, по пятницам) ----------
+# Прогресс: по установке E, P, C и EPC (веса уже посчитаны в базе) + общий по двум установкам.
+# Физобъёмы: каждый KQ — отдельный лист. Лист Index связывает листы с метками (Tag), именем, ед. и объёмом «всего».
 import math
 
-OBJECT = "PE-UIO"
-KQS = [  # дисциплина, KQ, наименование, ед., всего, неделя начала, недель
-    ("ПИР", "KQ-01-00", "Рабочая документация", "компл.", 420, 0, 40),
-    ("ПИР", "KQ-02-00", "Сметная документация", "шт", 180, 6, 38),
-    ("Закупки", "KQ-03-00", "Поставка металлоконструкций", "т", 2400, 14, 40),
-    ("Закупки", "KQ-05-00", "Поставка трубопроводов", "т", 850, 18, 36),
-    ("СМР", "KQ-29-00", "Сваи", "шт", 3200, 16, 30),
-    ("СМР", "KQ-07-00", "Монолитный ж/бетон", "м3", 12500, 24, 44),
-    ("СМР", "KQ-03.1-00", "Монтаж металлоконструкций", "т", 2400, 34, 40),
-]
-start = dt.datetime(2026, 1, 5)
-weeks = [start + dt.timedelta(weeks=i) for i in range(82)]
-report = data_date  # 01.11.2026 — отчётная дата
-LATE_SHIFT, ACT_FACTOR, FC_EXTRA = 6, 0.88, 8
+UNITS = {"ECU": 0.45, "PE-UIO": 0.55}                 # вес установки в общем прогрессе
+DISC_W = {"E": 0.15, "P": 0.25, "C": 0.60}           # вес дисциплины в EPC
+CURVES = {  # (неделя начала, недель) от 03.01.2025; доля факта от раннего плана
+    "ECU": {"E": (0, 110, 0.86), "P": (20, 120, 0.74), "C": (60, 140, 0.62)},
+    "PE-UIO": {"E": (10, 110, 0.84), "P": (30, 120, 0.72), "C": (70, 138, 0.60)},
+}
+KQ_LIST = {  # KQ, наименование, ед., всего, дисциплина-кривая
+    "ECU": [("KQ-02-00", "Сваи", "шт", 2800, "C"), ("KQ-03-00", "Монолитный ж/бетон", "м3", 9800, "C"),
+            ("KQ-03.1-00", "Сборный ж/бетон", "м3", 1600, "C"), ("KQ-05-00", "Металлоконструкции", "т", 2100, "C")],
+    "PE-UIO": [("KQ-02-00", "Сваи", "шт", 3200, "C"), ("KQ-03-00", "Монолитный ж/бетон", "м3", 12500, "C"),
+               ("KQ-03.1-00", "Сборный ж/бетон", "м3", 1900, "C"), ("KQ-05-00", "Металлоконструкции", "т", 2400, "C")],
+}
+FRIDAYS = [dt.datetime(2025, 1, 3) + dt.timedelta(weeks=i) for i in range(209)]   # 03.01.2025 … 29.12.2028
+N = len(FRIDAYS) - 1
+REPORT = dt.datetime(2026, 12, 4)
+RW = max(i for i, d in enumerate(FRIDAYS) if d <= REPORT)
+LATE = 10
 
-def s_curve(i, w0, n):
-    x = (i - w0) / n
-    if x <= 0: return 0.0
-    if x >= 1: return 1.0
-    return 1 / (1 + math.exp(-10 * (x - 0.5)))
+def curve(i, w0, n):
+    n = max(1, min(n, N - w0))
+    x = min(1.0, max(0.0, (i - w0) / n))
+    f = lambda t: 1 / (1 + math.exp(-9 * (t - 0.5)))
+    return (f(x) - f(0)) / (f(1) - f(0))
 
-phys = wb.create_sheet("Физобъемы")
-phys.append(["Объект", "Дисциплина", "KQ", "Наименование", "Ед", "Дата", "Plan Early", "Plan Late", "Actual", "Forecast"])
-for c in phys[1]:
+def measures(w0, n, k):
+    """Списки Plan Early, Plan Late, Actual, Forecast (доли 0..1) по неделям."""
+    pe = [curve(i, w0, n) for i in range(len(FRIDAYS))]
+    pl = [curve(i, w0 + LATE, n) for i in range(len(FRIDAYS))]
+    act = [pe[i] * k if i <= RW else None for i in range(len(FRIDAYS))]
+    a0, k0 = act[RW], curve(RW, w0, n + 8)
+    fc = [None if i < RW else a0 + (1 - a0) * ((curve(i, w0, n + 8) - k0) / (1 - k0) if k0 < 1 else 1) for i in range(len(FRIDAYS))]
+    return pe, pl, act, fc
+
+def combine(parts):
+    """Взвешенная сумма рядов [(вес, (pe, pl, act, fc))]."""
+    out = []
+    for j in range(4):
+        col = []
+        for i in range(len(FRIDAYS)):
+            vals = [(w, m[j][i]) for w, m in parts]
+            col.append(None if any(v is None for _, v in vals) else sum(w * v for w, v in vals))
+        out.append(col)
+    return out
+
+index_rows = []
+def series_sheet(name, tag, data, fmt, extra_cols=(), title_name="", uom="", total=None):
+    ws = wb.create_sheet(name)
+    ws.append(["Date", *[c for c, _ in extra_cols], "Plan Early", "Plan Late", "Actual", "Forecast"])
+    for c in ws[1]:
+        c.font, c.fill = bold, head
+    for i, d in enumerate(FRIDAYS):
+        vals = [None if v[i] is None else round(v[i], 4 if fmt.endswith("%") else 1) for v in data]
+        ws.append([d, *[v for _, v in extra_cols], *vals])
+        ws.cell(ws.max_row, 1).number_format = "DD.MM.YYYY"
+        for col in range(2 + len(extra_cols), 6 + len(extra_cols)):
+            ws.cell(ws.max_row, col).number_format = fmt
+    for col in range(1, 6 + len(extra_cols)):
+        ws.column_dimensions[ws.cell(1, col).column_letter].width = 12
+    index_rows.append((name, tag, title_name, uom, total))
+
+unit_epc = {}
+for unit, discs in CURVES.items():
+    parts = {}
+    for disc, (w0, n, k) in discs.items():
+        parts[disc] = measures(w0, n, k)
+        series_sheet(f"PRG {unit} {disc}", f"Progress.{unit}.{disc}", parts[disc], "0.0%", title_name=f"Прогресс {unit} {disc}", uom="%")
+    unit_epc[unit] = combine([(DISC_W[d], parts[d]) for d in DISC_W])
+    series_sheet(f"PRG {unit} EPC", f"Progress.{unit}.EPC", unit_epc[unit], "0.0%", title_name=f"Прогресс {unit} EPC", uom="%")
+series_sheet("PRG TOTAL", "Progress.Total", combine([(UNITS[u], unit_epc[u]) for u in UNITS]), "0.0%", title_name="Прогресс общий", uom="%")
+
+for unit, kqs in KQ_LIST.items():
+    for kq, name, uom, total, disc in kqs:
+        w0, n, k = CURVES[unit][disc]
+        w0 += kqs.index((kq, name, uom, total, disc)) * 6   # работы начинаются со сдвигом
+        pe, pl, act, fc = measures(w0, n - 10, k)
+        data = [[None if v is None else v * total for v in col] for col in (pe, pl, act, fc)]
+        fmt = "#,##0" if uom == "шт" else "#,##0.0"
+        series_sheet(f"{unit} {kq}", f"{unit}.{kq}", data, fmt, extra_cols=(("UoM", uom), ("KQ", kq)), title_name=name, uom=uom, total=total)
+
+idx = wb.create_sheet("Index")
+idx.append(["Sheet", "Tag", "Name", "UoM", "Total"])
+for c in idx[1]:
     c.font, c.fill = bold, head
-last_actual_week = max(i for i, d in enumerate(weeks) if d <= report)
-progress = {}  # неделя -> [доли]
-for disc, kq, name, uom, total, w0, n in KQS:
-    rnd = (lambda v: round(v)) if uom in ("шт", "компл.") else (lambda v: round(v, 1))
-    act_at_report = total * s_curve(last_actual_week, w0, n) * ACT_FACTOR
-    for i, d in enumerate(weeks):
-        pe = total * s_curve(i, w0, n)
-        pl = total * s_curve(i, w0 + LATE_SHIFT, n)
-        act = total * s_curve(i, w0, n) * ACT_FACTOR if i <= last_actual_week else None
-        if i < last_actual_week:
-            fc = None
-        else:  # прогноз: от факта на отчётную дату до 100% с задержкой
-            k = s_curve(i, w0, n + FC_EXTRA)
-            k0 = s_curve(last_actual_week, w0, n + FC_EXTRA)
-            fc = act_at_report + (total - act_at_report) * ((k - k0) / (1 - k0) if k0 < 1 else 1)
-        phys.append([OBJECT, disc, kq, name, uom, d, rnd(pe), rnd(pl), None if act is None else rnd(act), None if fc is None else rnd(fc)])
-        row = phys.max_row
-        phys.cell(row, 6).number_format = "DD.MM.YYYY"
-        for col in range(7, 11):
-            phys.cell(row, col).number_format = "#,##0" if uom in ("шт", "компл.") else "#,##0.0"
-        p = progress.setdefault(i, [[], [], [], []])
-        p[0].append(pe / total); p[1].append(pl / total)
-        if act is not None: p[2].append(act / total)
-        if fc is not None: p[3].append(fc / total)
-for col, w in zip("ABCDEFGHIJ", (10, 11, 12, 30, 8, 12, 12, 12, 12, 12)):
-    phys.column_dimensions[col].width = w
+for row in index_rows:
+    idx.append(list(row))
+for col, w in zip("ABCDE", (18, 24, 26, 8, 10)):
+    idx.column_dimensions[col].width = w
 
-prog = wb.create_sheet("Прогресс")
-prog.append(["Объект", "Дата", "Plan Early", "Plan Late", "Actual", "Forecast"])
-for c in prog[1]:
-    c.font, c.fill = bold, head
-avg = lambda xs: round(sum(xs) / len(xs), 4) if xs else None
-for i, d in enumerate(weeks):
-    pe, pl, act, fc = progress[i]
-    prog.append([OBJECT, d, avg(pe), avg(pl), avg(act) if len(act) == len(pe) else None, avg(fc) if len(fc) == len(pe) else None])
-    prog.cell(prog.max_row, 2).number_format = "DD.MM.YYYY"
-    for col in range(3, 7):
-        prog.cell(prog.max_row, col).number_format = "0.0%"
-for col, w in zip("ABCDEF", (10, 12, 12, 12, 12, 12)):
-    prog.column_dimensions[col].width = w
+info["A3"], info["B3"] = "Отчётная дата", REPORT
+info["B3"].number_format = "DD.MM.YYYY"
+wb.defined_names["ОтчетнаяДата"] = DefinedName("ОтчетнаяДата", attr_text="'Инфо'!$B$3")
 
 wb.save(OUT / "KSP_base_sample.xlsx")
 
@@ -221,13 +249,17 @@ lines = ["Наибольшие отклонения:"] + [
 textbox(s3, 1.5, 11, 30, 5, lines, 18)
 
 s4 = prs.slides.add_slide(prs.slide_layouts[5])
-s4.shapes.title.text = "PE-UIO: прогресс и физобъёмы на {{ОтчетнаяДата}}"
-textbox(s4, 1.5, 4.5, 14, 2, ["{{PE-UIO.Actual|0.0%}}"], 40, True)
-textbox(s4, 1.5, 6.8, 14, 1.5, ["факт · план {{PE-UIO.Plan Early|0.0%}} · отклонение {{PE-UIO.Отклонение|0.0%}}"], 14)
-phys_lines = ["Физобъёмы (факт / всего по плану):"] + [
-    f"• {name}: {{{{{OBJECT}.{disc}.{kq}.Actual}}}} из {{{{{OBJECT}.{disc}.{kq}.Plan Early.Итого}}}} {uom} ({{{{{OBJECT}.{disc}.{kq}.Прогресс}}}})"
-    for disc, kq, name, uom, *_ in KQS[4:]]
-textbox(s4, 1.5, 9.5, 30, 5, phys_lines, 18)
-textbox(s4, 1.5, 16.5, 30, 1.5, ["Сваи на 31.07.2026: {{PE-UIO.СМР.KQ-29-00.Actual@31.07.2026}} шт · график — кнопкой «Вставить график»"], 12)
+s4.shapes.title.text = "ПРОГРЕСС на {{ReportDate}} ({{ReportWeek}})"
+textbox(s4, 1.5, 4.3, 10, 2, ["{{Progress.Total.Actual}}"], 40, True)
+textbox(s4, 1.5, 6.6, 10, 1.5, ["общий факт · ранний план {{Progress.Total.Plan Early}} · откл. {{Progress.Total.Variance}}"], 13)
+for j, unit in enumerate(UNITS):
+    textbox(s4, 12 + j * 10.5, 4.3, 10, 4, [f"{unit} EPC: {{{{Progress.{unit}.EPC.Actual}}}}",
+        f"E {{{{Progress.{unit}.E.Actual}}}} · P {{{{Progress.{unit}.P.Actual}}}} · C {{{{Progress.{unit}.C.Actual}}}}",
+        f"план {{{{Progress.{unit}.EPC.Plan Early}}}} · откл. {{{{Progress.{unit}.EPC.Variance}}}}"], 15, True)
+phys_lines = ["Физобъёмы PE-UIO на {{ReportDate}}:"] + [
+    f"• {{{{PE-UIO.{kq}.Name}}}}: {{{{PE-UIO.{kq}.Actual}}}} из {{{{PE-UIO.{kq}.Total}}}} {{{{PE-UIO.{kq}.UoM}}}} ({{{{PE-UIO.{kq}.Pct}}}}), за неделю +{{{{PE-UIO.{kq}.Weekly}}}}"
+    for kq, *_ in KQ_LIST["PE-UIO"]]
+textbox(s4, 1.5, 9.5, 31, 6, phys_lines, 16)
+textbox(s4, 1.5, 16.8, 30, 1.2, ["Сваи PE-UIO на 31.07.2026: {{PE-UIO.KQ-02-00.Actual@31.07.2026}} шт · график — раздел «Вставить график»"], 11)
 prs.save(OUT / "Report_template.pptx")
 print("ok")
