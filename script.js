@@ -25,6 +25,7 @@ const S = {
     lookup: null,
     selectedKey: null,
     profile: null,
+    pendingChanges: [], // события, которые попадут в журнал при следующей синхронизации реестра
 };
 
 /* =====================================================================
@@ -49,6 +50,8 @@ Office.onReady(async (info) => {
     $("btnFreeze").onclick = onFreezeClick;
     $("btnCheckProfile").onclick = checkProfile;
     $("btnSaveManual").onclick = saveManualProfile;
+    $("regSearch").oninput = renderRegistry;
+    $("btnRegCopy").onclick = copyRegistry;
 
     const supported = info.host === Office.HostType.Excel || info.host === Office.HostType.PowerPoint;
     if (!supported) {
@@ -65,6 +68,7 @@ Office.onReady(async (info) => {
     renderBaseInfo();
     renderVarList();
     renderChartSeries();
+    renderRegistry();
     // Автопроверка при открытии — только если в документе уже есть метки (без побочных изменений в пустых документах)
     if (supported && (readBindings().length || readCharts().length)) runDocument(false).catch(() => {});
 });
@@ -82,32 +86,35 @@ const BaseStore = {
             req.onerror = () => reject(req.error);
         });
     },
-    async save(record) {
+    async put(key, value) {
         const db = await this._db();
         return new Promise((resolve, reject) => {
             const tx = db.transaction("kv", "readwrite");
-            tx.objectStore("kv").put(record, "base");
+            tx.objectStore("kv").put(value, key);
             tx.oncomplete = resolve;
             tx.onerror = () => reject(tx.error);
         });
     },
-    async clear() {
+    async remove(key) {
         const db = await this._db();
         return new Promise((resolve, reject) => {
             const tx = db.transaction("kv", "readwrite");
-            tx.objectStore("kv").delete("base");
+            tx.objectStore("kv").delete(key);
             tx.oncomplete = resolve;
             tx.onerror = () => reject(tx.error);
         });
     },
-    async load() {
+    async get(key) {
         const db = await this._db();
         return new Promise((resolve, reject) => {
-            const req = db.transaction("kv").objectStore("kv").get("base");
+            const req = db.transaction("kv").objectStore("kv").get(key);
             req.onsuccess = () => resolve(req.result || null);
             req.onerror = () => reject(req.error);
         });
     },
+    save(record) { return this.put("base", record); },
+    clear() { return this.remove("base"); },
+    load() { return this.get("base"); },
 };
 
 async function onBaseFileChosen(ev) {
@@ -319,8 +326,11 @@ async function runDocument(write) {
         }
         if (write) written = await adapter.write(bindings.filter((b) => b.pending));
         const now = new Date().toISOString();
+        const changes = [];
         for (const b of bindings) {
             if (!b.pending) continue;
+            changes.push({ action: b.last === undefined || b.last === null ? "вставлена" : "обновлена", group: b.group, where: b.where, template: b.template,
+                from: b.last === undefined || b.last === null ? "" : String(b.current ?? ""), to: b.baseText });
             b.last = b.pending.compare;
             b.at = now;
             b.by = profileName();
@@ -331,7 +341,7 @@ async function runDocument(write) {
         const alive = bindings.filter((b) => b.status !== "broken");
         let removed = bindings.length - alive.length;
         saveBindings(alive);
-        const charts = await processCharts(adapter, write);
+        const charts = await processCharts(adapter, write, changes);
         removed += charts.removed || 0;
         if (write && (written || charts.written) && S.base) {
             Office.context.document.settings.set(SETTINGS_SOURCE, {
@@ -342,6 +352,7 @@ async function runDocument(write) {
 
         const all = alive.concat(charts.list);
         renderBindings(all);
+        await registrySync(all, changes, now).catch((e) => console.warn("Реестр не сохранён", e));
         const counts = countBy(all, (b) => b.status);
         const parts = [];
         if (added) parts.push(`найдено новых меток: ${added}`);
@@ -560,6 +571,7 @@ const ExcelAdapter = {
                 if (item.isNullObject || rng.isNullObject) { b.exists = false; continue; }
                 b.exists = true;
                 b.where = rng.address;
+                b.group = `Лист ${rng.address.split("!")[0].replace(/^'|'$/g, "")}`;
                 b.current = rng.values[0][0];
                 // Пользователь напечатал в связанную ячейку новую метку — это новый шаблон
                 if (PC.hasPlaceholders(b.current) && b.current !== b.template) {
@@ -594,6 +606,7 @@ const ExcelAdapter = {
             for (const { c, ws } of refs) {
                 c.exists = !ws.isNullObject;
                 c.where = `лист «${c.sheet}»`;
+                c.group = `Лист ${c.sheet}`;
             }
         });
     },
@@ -725,7 +738,10 @@ const PptAdapter = {
             const slideNo = new Map(slides.items.map((s, i) => [s.id, i + 1]));
             const alive = refs.filter(({ b, shape }) => {
                 b.exists = !shape.isNullObject;
-                if (b.exists) b.where = `слайд ${slideNo.get(b.slideId) || "?"}, «${shape.name}»`;
+                if (b.exists) {
+                    b.where = `слайд ${slideNo.get(b.slideId) || "?"}, «${shape.name}»`;
+                    b.group = `Слайд ${slideNo.get(b.slideId) || "?"}`;
+                }
                 return b.exists;
             });
             const texts = await loadTexts(context, alive.map((r) => r.shape));
@@ -760,6 +776,7 @@ const PptAdapter = {
             for (const c of charts) {
                 c.exists = no.has(c.slideId);
                 c.where = `слайд ${no.get(c.slideId) || "?"}`;
+                c.group = `Слайд ${no.get(c.slideId) || "?"}`;
             }
         });
     },
@@ -995,6 +1012,7 @@ async function insertChart() {
         c.last = payload.hash;
         c.at = new Date().toISOString();
         c.by = profileName();
+        S.pendingChanges.push({ action: "график вставлен", template: `📈 ${c.title}`, from: "", to: c.seriesKey });
         saveCharts([...readCharts(), c]);
         await saveSettings();
         await runDocument(false);
@@ -1006,7 +1024,7 @@ async function insertChart() {
 }
 
 /** Проверка/обновление графиков документа (вызывается из runDocument). */
-async function processCharts(adapter, write) {
+async function processCharts(adapter, write, changes) {
     const charts = readCharts();
     if (!charts.length) return { list: [], written: 0 };
     await adapter.chartsLocate(charts);
@@ -1021,6 +1039,7 @@ async function processCharts(adapter, write) {
         c.status = payload.hash === c.last ? "ok" : "stale";
         if (c.status === "stale") c.baseText = "данные в базе изменились";
         if (write && c.status === "stale") {
+            if (changes) changes.push({ action: "график перестроен", group: c.group, where: c.where, template: c.template, from: "", to: "по новой базе" });
             await adapter.updateChart(c, payload);
             c.last = payload.hash;
             c.at = new Date().toISOString();
@@ -1202,6 +1221,123 @@ function excelSheetName(base, existing) {
     let name = clean, n = 2;
     while (existing.has(name.toLowerCase())) name = `${clean.slice(0, 26)} ${n++}`;
     return name;
+}
+
+/* =====================================================================
+ * 5. Реестр отчётов: Отчёт (файл) → Слайд/лист → Метки, плюс журнал изменений.
+ * Хранится в этом браузере (IndexedDB), общий для Excel и PowerPoint.
+ * ===================================================================== */
+const SETTINGS_DOC_ID = "pcDocId";
+const HISTORY_MAX = 500;
+
+function docInfo() {
+    const settings = Office.context.document.settings;
+    let id = settings.get(SETTINGS_DOC_ID);
+    if (!id) { id = `D${newId()}`; settings.set(SETTINGS_DOC_ID, id); }
+    const url = Office.context.document.url || "";
+    const file = decodeURIComponent(url.split(/[\\/]/).pop().split("?")[0] || "");
+    const kind = S.host === Office.HostType.Excel ? "Excel" : "PowerPoint";
+    return { id, name: file || `${kind}: документ без имени`, kind };
+}
+
+async function registryLoad() {
+    try { return (await BaseStore.get("registry")) || { reports: {}, history: [] }; } catch (e) { return { reports: {}, history: [] }; }
+}
+
+async function registrySync(all, changes, now) {
+    const doc = docInfo();
+    await saveSettings();
+    const reg = await registryLoad();
+    reg.reports[doc.id] = {
+        id: doc.id, name: doc.name, kind: doc.kind, checkedAt: now, base: S.base ? S.base.fileName : null,
+        items: all.map((b) => ({
+            kind: b.kind, group: b.group || "—", where: b.where || "", template: b.template, status: b.status,
+            value: b.kind === "chart" ? "" : String(b.status === "ok" ? (b.baseText ?? b.current ?? "") : (b.current ?? "")),
+            at: b.at || null, by: b.by || null,
+        })),
+    };
+    const events = S.pendingChanges.splice(0).concat(changes || []);
+    for (const c of events) reg.history.unshift({ at: now, doc: doc.name, docId: doc.id, by: profileName() || null, base: S.base ? S.base.fileName : null, ...c });
+    reg.history = reg.history.slice(0, HISTORY_MAX);
+    await BaseStore.put("registry", reg);
+    renderRegistry(reg);
+}
+
+function slideOrder(g) { const m = /(\d+)/.exec(g || ""); return m ? Number(m[1]) : 1e9; }
+
+async function renderRegistry(regArg) {
+    const reg = regArg && regArg.reports ? regArg : await registryLoad();
+    const q = $("regSearch").value.trim().toLowerCase();
+    const hit = (t) => !q || String(t || "").toLowerCase().includes(q);
+    const box = $("registryList");
+    box.innerHTML = "";
+    let current = null;
+    try { current = Office.context.document.settings.get(SETTINGS_DOC_ID); } catch (e) { /* вне Office */ }
+    const reports = Object.values(reg.reports).sort((a, b) => (a.id === current ? -1 : b.id === current ? 1 : String(b.checkedAt).localeCompare(String(a.checkedAt))));
+    $("regSummary").textContent = `отчётов: ${reports.length}, меток: ${reports.reduce((n, r) => n + r.items.length, 0)}`;
+    for (const r of reports) {
+        const items = r.items.filter((x) => hit(x.template) || hit(r.name) || hit(x.group));
+        if (!items.length) continue;
+        const det = document.createElement("details");
+        det.className = "reg-report";
+        det.open = r.id === current || !!q;
+        const sum = document.createElement("summary");
+        sum.append(span("reg-doc", `${r.kind === "Excel" ? "📗" : "📙"} ${r.name}`), span("b-detail", ` ${r.id === current ? "· этот документ " : ""}· проверено ${fmtDateTime(r.checkedAt)}${r.base ? ` · база ${r.base}` : ""}`));
+        det.append(sum);
+        const groups = new Map();
+        for (const x of items) { if (!groups.has(x.group)) groups.set(x.group, []); groups.get(x.group).push(x); }
+        for (const g of [...groups.keys()].sort((a, b) => slideOrder(a) - slideOrder(b) || a.localeCompare(b))) {
+            det.append(span("reg-group", g));
+            const ul = document.createElement("ul");
+            ul.className = "reg-items";
+            for (const x of groups.get(g)) {
+                const li = document.createElement("li");
+                const st = STATUS[x.status] || { icon: "?" };
+                li.append(span("b-icon", st.icon), span("var-key", x.template), x.value ? span("reg-val", ` = ${short(x.value)}`) : "");
+                li.title = [x.where, x.by && `обновил: ${x.by}`, x.at && fmtDateTime(x.at)].filter(Boolean).join(" · ");
+                ul.append(li);
+            }
+            det.append(ul);
+        }
+        box.append(det);
+    }
+    if (!box.childElementCount) box.append(line(q ? "Ничего не найдено." : "Пока пусто: откройте отчёт и нажмите «Проверить» или «Обновить всё»."));
+
+    const hist = $("historyList");
+    hist.innerHTML = "";
+    for (const h of reg.history.filter((h) => hit(h.template) || hit(h.doc)).slice(0, 40)) {
+        const li = document.createElement("li");
+        const change = h.from ? `${short(h.from)} → ${short(h.to)}` : short(h.to);
+        li.append(span("b-detail", `${fmtDateTime(h.at)} · ${h.doc}${h.group ? ` · ${h.group}` : ""}`), document.createElement("br"),
+            span("var-key", h.template), span("", ` ${h.action}: ${change}`), h.by ? span("b-detail", ` · ${h.by}`) : "");
+        hist.append(li);
+    }
+    if (!hist.childElementCount) hist.append(line("Изменений пока нет."));
+}
+
+/** Реестр как таблица (через табуляцию) — вставляется в Excel одной командой «Вставить». */
+async function copyRegistry() {
+    const reg = await registryLoad();
+    const rows = [["Отчёт", "Тип", "Слайд/лист", "Где", "Метка", "Значение", "Статус", "Обновил", "Когда", "База"]];
+    for (const r of Object.values(reg.reports)) {
+        for (const x of r.items) {
+            rows.push([r.name, r.kind, x.group, x.where, x.template, x.value, (STATUS[x.status] || {}).label || x.status, x.by || "", x.at ? fmtDateTime(x.at) : "", r.base || ""]);
+        }
+    }
+    rows.push([], ["Журнал изменений"], ["Когда", "Отчёт", "Слайд/лист", "Метка", "Действие", "Было", "Стало", "Кто", "База"]);
+    for (const h of reg.history) rows.push([fmtDateTime(h.at), h.doc, h.group || "", h.template, h.action, h.from || "", h.to || "", h.by || "", h.base || ""]);
+    const text = rows.map((r) => r.map((v) => String(v ?? "").replace(/[\t\r\n]+/g, " ")).join("\t")).join("\n");
+    try {
+        await navigator.clipboard.writeText(text);
+    } catch (e) {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        document.body.append(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+    }
+    showStatus("Реестр скопирован: откройте Excel и вставьте (Ctrl+V) в ячейку A1.", "ok");
 }
 
 /* =====================================================================

@@ -79,7 +79,19 @@
                 Excel: новый лист с таблицей и диаграммой. «Обновить всё» перестраивает графики по новой базе.</div>
         </section>
 
-        <!-- 5. Профиль -->
+        <!-- 5. Реестр отчётов -->
+        <details class="card">
+            <summary>Реестр отчётов: <span id="regSummary">—</span></summary>
+            <input id="regSearch" type="search" placeholder="Где используется: Progress.Total, KQ-02, имя файла…">
+            <div id="registryList" class="registry"></div>
+            <h4>Журнал изменений</h4>
+            <ul id="historyList" class="history"></ul>
+            <button id="btnRegCopy" class="btn-secondary">Скопировать реестр для Excel</button>
+            <div class="hint">Реестр собирается, когда вы нажимаете «Проверить» или «Обновить всё» в каждом отчёте.
+                Хранится в этом браузере, общий для Excel и PowerPoint.</div>
+        </details>
+
+        <!-- 6. Профиль -->
         <details class="card">
             <summary>Профиль: <span id="profileShort">не определён</span></summary>
             <button id="btnCheckProfile" class="btn-secondary">Определить меня</button>
