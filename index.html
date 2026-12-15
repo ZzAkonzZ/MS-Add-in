@@ -20,7 +20,7 @@
         </header>
 
         <!-- 1. База -->
-        <section class="card">
+        <section id="baseCard" class="card">
             <h4>1. База данных (Excel)</h4>
             <div id="baseInfo" class="muted">База не загружена.</div>
             <label class="btn-primary file-btn">
@@ -49,7 +49,7 @@
         </section>
 
         <!-- 3. Документ -->
-        <section class="card">
+        <section id="docCard" class="card">
             <h4>3. Метки в документе</h4>
             <div class="row">
                 <button id="btnCheck" class="btn-secondary">Проверить</button>
@@ -80,7 +80,7 @@
         </section>
 
         <!-- 5. Реестр отчётов -->
-        <details class="card">
+        <details id="registryCard" class="card">
             <summary>Реестр отчётов: <span id="regSummary">—</span></summary>
             <input id="regSearch" type="search" placeholder="Где используется: Progress.Total, KQ-02, имя файла…">
             <div id="registryList" class="registry"></div>

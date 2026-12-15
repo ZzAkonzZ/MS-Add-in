@@ -31,8 +31,12 @@ const S = {
 /* =====================================================================
  * Запуск
  * ===================================================================== */
+let markReady;
+S.ready = new Promise((resolve) => { markReady = resolve; });
+
 Office.onReady(async (info) => {
     S.host = info.host;
+    registerRibbonActions();
     S.profile = readStoredProfile();
     renderProfileShort();
 
@@ -69,9 +73,53 @@ Office.onReady(async (info) => {
     renderVarList();
     renderChartSeries();
     renderRegistry();
+    markReady();
     // Автопроверка при открытии — только если в документе уже есть метки (без побочных изменений в пустых документах)
     if (supported && (readBindings().length || readCharts().length)) runDocument(false).catch(() => {});
 });
+
+/* =====================================================================
+ * Кнопки на ленте (вкладка Project Controls → «Данные КСП»).
+ * Работают в общей среде с панелью (shared runtime): показываем панель и выполняем действие в ней.
+ * ===================================================================== */
+function registerRibbonActions() {
+    if (!Office.actions || !Office.actions.associate) return;
+    const wrap = (fn) => async (event) => {
+        try {
+            await showPane();
+            await S.ready;
+            await fn();
+        } catch (e) {
+            console.error(e);
+            showStatus(`Ошибка: ${e.message || e}`, "warn");
+        } finally {
+            if (event && event.completed) event.completed();
+        }
+    };
+    Office.actions.associate("pcBase", wrap(() => focusCard("baseCard")));
+    Office.actions.associate("pcUpdate", wrap(async () => { focusCard("docCard"); await runDocument(true); }));
+    Office.actions.associate("pcCheck", wrap(async () => { focusCard("docCard"); await runDocument(false); }));
+    Office.actions.associate("pcChart", wrap(() => {
+        if ($("chartCard").classList.contains("hidden")) { focusCard("baseCard"); showStatus("Для графика сначала загрузите базу с рядами (например, «Демо-база»).", "warn"); }
+        else focusCard("chartCard");
+    }));
+    Office.actions.associate("pcRegistry", wrap(async () => { await renderRegistry(); focusCard("registryCard"); }));
+}
+
+async function showPane() {
+    try { if (Office.addin && Office.addin.showAsTaskpane) await Office.addin.showAsTaskpane(); } catch (e) { /* без общей среды панель открывается отдельно */ }
+}
+
+/** Прокрутить к разделу панели и коротко подсветить его. */
+function focusCard(id) {
+    const el = $(id);
+    if (!el) return;
+    if (el.tagName === "DETAILS") el.open = true;
+    el.scrollIntoView({ behavior: "smooth", block: "start" });
+    el.classList.remove("flash");
+    void el.offsetWidth;
+    el.classList.add("flash");
+}
 
 /* =====================================================================
  * 1. База

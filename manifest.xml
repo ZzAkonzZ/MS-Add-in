@@ -8,7 +8,7 @@
 
   <!-- Уникальный GUID надстройки -->
   <Id>b29e64e1-2374-4b47-975a-4b95cb181234</Id>
-  <Version>1.0.0.3</Version>
+  <Version>1.0.0.4</Version>
   <ProviderName>Project Controls</ProviderName>
   <DefaultLocale>ru-RU</DefaultLocale>
   <DisplayName DefaultValue="PC Data Bridge" />
@@ -38,7 +38,11 @@
     <Hosts>
       <!-- Excel -->
       <Host xsi:type="Workbook">
+        <Runtimes>
+          <Runtime resid="TaskpaneUrl" lifetime="long" />
+        </Runtimes>
         <DesktopFormFactor>
+          <FunctionFile resid="TaskpaneUrl" />
           <ExtensionPoint xsi:type="PrimaryCommandSurface">
             <CustomTab id="TabProjectControls">
               <Group id="GrpDataBridge">
@@ -48,6 +52,81 @@
                   <bt:Image size="32" resid="Icon32" />
                   <bt:Image size="80" resid="Icon80" />
                 </Icon>
+                <Control xsi:type="Button" id="BtnBase">
+                  <Label resid="LblBase" />
+                  <Supertip>
+                    <Title resid="LblBase" />
+                    <Description resid="DescBase" />
+                  </Supertip>
+                  <Icon>
+                    <bt:Image size="16" resid="IcBase16" />
+                    <bt:Image size="32" resid="IcBase32" />
+                    <bt:Image size="80" resid="IcBase80" />
+                  </Icon>
+                  <Action xsi:type="ExecuteFunction">
+                    <FunctionName>pcBase</FunctionName>
+                  </Action>
+                </Control>
+                <Control xsi:type="Button" id="BtnUpdate">
+                  <Label resid="LblUpdate" />
+                  <Supertip>
+                    <Title resid="LblUpdate" />
+                    <Description resid="DescUpdate" />
+                  </Supertip>
+                  <Icon>
+                    <bt:Image size="16" resid="IcUpdate16" />
+                    <bt:Image size="32" resid="IcUpdate32" />
+                    <bt:Image size="80" resid="IcUpdate80" />
+                  </Icon>
+                  <Action xsi:type="ExecuteFunction">
+                    <FunctionName>pcUpdate</FunctionName>
+                  </Action>
+                </Control>
+                <Control xsi:type="Button" id="BtnCheck">
+                  <Label resid="LblCheck" />
+                  <Supertip>
+                    <Title resid="LblCheck" />
+                    <Description resid="DescCheck" />
+                  </Supertip>
+                  <Icon>
+                    <bt:Image size="16" resid="IcCheck16" />
+                    <bt:Image size="32" resid="IcCheck32" />
+                    <bt:Image size="80" resid="IcCheck80" />
+                  </Icon>
+                  <Action xsi:type="ExecuteFunction">
+                    <FunctionName>pcCheck</FunctionName>
+                  </Action>
+                </Control>
+                <Control xsi:type="Button" id="BtnChart">
+                  <Label resid="LblChart" />
+                  <Supertip>
+                    <Title resid="LblChart" />
+                    <Description resid="DescChart" />
+                  </Supertip>
+                  <Icon>
+                    <bt:Image size="16" resid="IcChart16" />
+                    <bt:Image size="32" resid="IcChart32" />
+                    <bt:Image size="80" resid="IcChart80" />
+                  </Icon>
+                  <Action xsi:type="ExecuteFunction">
+                    <FunctionName>pcChart</FunctionName>
+                  </Action>
+                </Control>
+                <Control xsi:type="Button" id="BtnRegistry">
+                  <Label resid="LblRegistry" />
+                  <Supertip>
+                    <Title resid="LblRegistry" />
+                    <Description resid="DescRegistry" />
+                  </Supertip>
+                  <Icon>
+                    <bt:Image size="16" resid="IcRegistry16" />
+                    <bt:Image size="32" resid="IcRegistry32" />
+                    <bt:Image size="80" resid="IcRegistry80" />
+                  </Icon>
+                  <Action xsi:type="ExecuteFunction">
+                    <FunctionName>pcRegistry</FunctionName>
+                  </Action>
+                </Control>
                 <Control xsi:type="Button" id="BtnOpenBridge">
                   <Label resid="BtnLabel" />
                   <Supertip>
@@ -73,7 +152,11 @@
 
       <!-- PowerPoint -->
       <Host xsi:type="Presentation">
+        <Runtimes>
+          <Runtime resid="TaskpaneUrl" lifetime="long" />
+        </Runtimes>
         <DesktopFormFactor>
+          <FunctionFile resid="TaskpaneUrl" />
           <ExtensionPoint xsi:type="PrimaryCommandSurface">
             <CustomTab id="TabProjectControlsPpt">
               <Group id="GrpDataBridgePpt">
@@ -83,6 +166,81 @@
                   <bt:Image size="32" resid="Icon32" />
                   <bt:Image size="80" resid="Icon80" />
                 </Icon>
+                <Control xsi:type="Button" id="BtnBasePpt">
+                  <Label resid="LblBase" />
+                  <Supertip>
+                    <Title resid="LblBase" />
+                    <Description resid="DescBase" />
+                  </Supertip>
+                  <Icon>
+                    <bt:Image size="16" resid="IcBase16" />
+                    <bt:Image size="32" resid="IcBase32" />
+                    <bt:Image size="80" resid="IcBase80" />
+                  </Icon>
+                  <Action xsi:type="ExecuteFunction">
+                    <FunctionName>pcBase</FunctionName>
+                  </Action>
+                </Control>
+                <Control xsi:type="Button" id="BtnUpdatePpt">
+                  <Label resid="LblUpdate" />
+                  <Supertip>
+                    <Title resid="LblUpdate" />
+                    <Description resid="DescUpdate" />
+                  </Supertip>
+                  <Icon>
+                    <bt:Image size="16" resid="IcUpdate16" />
+                    <bt:Image size="32" resid="IcUpdate32" />
+                    <bt:Image size="80" resid="IcUpdate80" />
+                  </Icon>
+                  <Action xsi:type="ExecuteFunction">
+                    <FunctionName>pcUpdate</FunctionName>
+                  </Action>
+                </Control>
+                <Control xsi:type="Button" id="BtnCheckPpt">
+                  <Label resid="LblCheck" />
+                  <Supertip>
+                    <Title resid="LblCheck" />
+                    <Description resid="DescCheck" />
+                  </Supertip>
+                  <Icon>
+                    <bt:Image size="16" resid="IcCheck16" />
+                    <bt:Image size="32" resid="IcCheck32" />
+                    <bt:Image size="80" resid="IcCheck80" />
+                  </Icon>
+                  <Action xsi:type="ExecuteFunction">
+                    <FunctionName>pcCheck</FunctionName>
+                  </Action>
+                </Control>
+                <Control xsi:type="Button" id="BtnChartPpt">
+                  <Label resid="LblChart" />
+                  <Supertip>
+                    <Title resid="LblChart" />
+                    <Description resid="DescChart" />
+                  </Supertip>
+                  <Icon>
+                    <bt:Image size="16" resid="IcChart16" />
+                    <bt:Image size="32" resid="IcChart32" />
+                    <bt:Image size="80" resid="IcChart80" />
+                  </Icon>
+                  <Action xsi:type="ExecuteFunction">
+                    <FunctionName>pcChart</FunctionName>
+                  </Action>
+                </Control>
+                <Control xsi:type="Button" id="BtnRegistryPpt">
+                  <Label resid="LblRegistry" />
+                  <Supertip>
+                    <Title resid="LblRegistry" />
+                    <Description resid="DescRegistry" />
+                  </Supertip>
+                  <Icon>
+                    <bt:Image size="16" resid="IcRegistry16" />
+                    <bt:Image size="32" resid="IcRegistry32" />
+                    <bt:Image size="80" resid="IcRegistry80" />
+                  </Icon>
+                  <Action xsi:type="ExecuteFunction">
+                    <FunctionName>pcRegistry</FunctionName>
+                  </Action>
+                </Control>
                 <Control xsi:type="Button" id="BtnOpenBridgePpt">
                   <Label resid="BtnLabel" />
                   <Supertip>
@@ -112,6 +270,21 @@
         <bt:Image id="Icon16" DefaultValue="https://zzakonzz.github.io/MS-Add-in/icon-16.png"/>
         <bt:Image id="Icon32" DefaultValue="https://zzakonzz.github.io/MS-Add-in/icon-32.png"/>
         <bt:Image id="Icon80" DefaultValue="https://zzakonzz.github.io/MS-Add-in/icon-80.png"/>
+        <bt:Image id="IcBase16" DefaultValue="https://zzakonzz.github.io/MS-Add-in/assets/ribbon/base-16.png"/>
+        <bt:Image id="IcBase32" DefaultValue="https://zzakonzz.github.io/MS-Add-in/assets/ribbon/base-32.png"/>
+        <bt:Image id="IcBase80" DefaultValue="https://zzakonzz.github.io/MS-Add-in/assets/ribbon/base-80.png"/>
+        <bt:Image id="IcUpdate16" DefaultValue="https://zzakonzz.github.io/MS-Add-in/assets/ribbon/update-16.png"/>
+        <bt:Image id="IcUpdate32" DefaultValue="https://zzakonzz.github.io/MS-Add-in/assets/ribbon/update-32.png"/>
+        <bt:Image id="IcUpdate80" DefaultValue="https://zzakonzz.github.io/MS-Add-in/assets/ribbon/update-80.png"/>
+        <bt:Image id="IcCheck16" DefaultValue="https://zzakonzz.github.io/MS-Add-in/assets/ribbon/check-16.png"/>
+        <bt:Image id="IcCheck32" DefaultValue="https://zzakonzz.github.io/MS-Add-in/assets/ribbon/check-32.png"/>
+        <bt:Image id="IcCheck80" DefaultValue="https://zzakonzz.github.io/MS-Add-in/assets/ribbon/check-80.png"/>
+        <bt:Image id="IcChart16" DefaultValue="https://zzakonzz.github.io/MS-Add-in/assets/ribbon/chart-16.png"/>
+        <bt:Image id="IcChart32" DefaultValue="https://zzakonzz.github.io/MS-Add-in/assets/ribbon/chart-32.png"/>
+        <bt:Image id="IcChart80" DefaultValue="https://zzakonzz.github.io/MS-Add-in/assets/ribbon/chart-80.png"/>
+        <bt:Image id="IcRegistry16" DefaultValue="https://zzakonzz.github.io/MS-Add-in/assets/ribbon/registry-16.png"/>
+        <bt:Image id="IcRegistry32" DefaultValue="https://zzakonzz.github.io/MS-Add-in/assets/ribbon/registry-32.png"/>
+        <bt:Image id="IcRegistry80" DefaultValue="https://zzakonzz.github.io/MS-Add-in/assets/ribbon/registry-80.png"/>
       </bt:Images>
       <bt:Urls>
         <bt:Url id="TaskpaneUrl" DefaultValue="https://zzakonzz.github.io/MS-Add-in/index.html" />
@@ -119,11 +292,21 @@
       <bt:ShortStrings>
         <bt:String id="TabLabel" DefaultValue="Project Controls" />
         <bt:String id="GroupLabel" DefaultValue="Данные КСП" />
-        <bt:String id="BtnLabel" DefaultValue="Метки и графики" />
+        <bt:String id="BtnLabel" DefaultValue="Панель" />
+        <bt:String id="LblBase" DefaultValue="База" />
+        <bt:String id="LblUpdate" DefaultValue="Обновить всё" />
+        <bt:String id="LblCheck" DefaultValue="Проверить" />
+        <bt:String id="LblChart" DefaultValue="График" />
+        <bt:String id="LblRegistry" DefaultValue="Реестр" />
         <bt:String id="BtnTitle" DefaultValue="Данные КСП: метки и графики" />
       </bt:ShortStrings>
       <bt:LongStrings>
         <bt:String id="BtnDesc" DefaultValue="Вставка цифр из базы КСП метками, графики, обновление и проверка расхождений" />
+        <bt:String id="DescBase" DefaultValue="Загрузить файл базы КСП (Excel) или демо-базу; показать, какая база загружена и на какую дату" />
+        <bt:String id="DescUpdate" DefaultValue="Подставить свежие цифры из базы во все метки и перестроить графики документа" />
+        <bt:String id="DescCheck" DefaultValue="Показать статусы меток и графиков: совпадает, устарела, изменена вручную, нет в базе. Документ не меняется" />
+        <bt:String id="DescChart" DefaultValue="Вставить график прогресса или физобъёмов в стиле КСП с превью" />
+        <bt:String id="DescRegistry" DefaultValue="Реестр отчётов: где какая метка стоит, журнал изменений" />
       </bt:LongStrings>
     </Resources>
   </VersionOverrides>

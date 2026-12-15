@@ -155,3 +155,7 @@ input[type="search"], .field input {
 .reg-items li { padding: 1px 0; }
 .reg-val { color: #0078D4; }
 .history li { padding: 3px 0; border-bottom: 1px solid #F3F2F1; }
+
+/* Подсветка раздела после нажатия кнопки на ленте */
+@keyframes pc-flash { 0% { box-shadow: 0 0 0 3px #00B0F0; } 100% { box-shadow: 0 0 0 0 transparent; } }
+.card.flash { animation: pc-flash 1.6s ease-out; }
