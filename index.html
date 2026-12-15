@@ -32,7 +32,6 @@
         <button class="tab" data-tab="sel" title="Что за цифра выделена">Выделенное<span id="selDot" class="dot hidden"></span></button>
         <button class="tab" data-tab="insert" title="Вставить метку или график">Вставить</button>
         <button class="tab" data-tab="doc" title="Все метки этого документа">Документ<span id="docDot" class="dot hidden"></span></button>
-        <button class="tab" data-tab="reg" title="Реестр отчётов и журнал">Реестр</button>
         <button class="tab tab-icon" data-tab="settings" title="Где хранятся данные, профиль">⚙</button>
     </nav>
 
@@ -48,11 +47,11 @@
         <section id="tab-insert" class="tab-pane">
             <div class="card">
                 <h4>Метка</h4>
-                <input id="varSearch" type="search" placeholder="Поиск: Progress.Total, KQ-02, Actual…" autocomplete="off">
+                <input id="varSearch" type="search" placeholder="Поиск: ECU C Actual, KQ-03, Plan Early…" autocomplete="off">
                 <ul id="varList" class="var-list"></ul>
                 <button id="btnInsert" class="btn-primary" disabled>Вставить метку</button>
                 <div class="hint">Двойной клик по строке — тоже вставка. Метку можно напечатать руками:
-                    <code>{{Progress.Total.Actual}}</code>, на дату: <code>{{PE-UIO.KQ-02-00.Actual@31.07.2026}}</code>.</div>
+                    <code>{{Progress.ECU.C.Actual}}</code>, на дату: <code>{{Qty.ECU.KQ-03-00.Actual@31.07.2026}}</code>.</div>
             </div>
 
             <div id="chartCard" class="card">
@@ -91,18 +90,6 @@
             </div>
         </section>
 
-        <!-- Реестр -->
-        <section id="tab-reg" class="tab-pane">
-            <div id="registryCard" class="card">
-                <div class="muted">Реестр: <span id="regSummary">—</span></div>
-                <input id="regSearch" type="search" placeholder="Где используется: Progress.Total, KQ-02, имя файла…">
-                <div id="registryList" class="registry"></div>
-                <h4>Журнал изменений</h4>
-                <ul id="historyList" class="history"></ul>
-                <button id="btnRegCopy" class="btn-secondary">Скопировать реестр для Excel</button>
-            </div>
-        </section>
-
         <!-- Настройки -->
         <section id="tab-settings" class="tab-pane">
             <div class="card">
@@ -110,7 +97,7 @@
                 <ul class="storage">
                     <li><b>Цифры базы</b> — в этом браузере на этом компьютере (хранилище сайта надстройки). Никуда не отправляются. На другом компьютере базу нужно загрузить заново.</li>
                     <li><b>Метки и графики документа</b> (какая метка где стоит, что надстройка записала) — внутри самого файла, в скрытых настройках документа. Едут вместе с файлом в OneDrive/SharePoint.</li>
-                    <li><b>Реестр отчётов и журнал изменений</b> — в этом браузере. Видите только вы.</li>
+                    <li><b>История изменений меток</b> (вставлена, обновлена, изменена вручную) — в этом браузере. Видите только вы.</li>
                     <li><b>Сайт надстройки</b> (GitHub Pages) хранит только код, данных там нет.</li>
                 </ul>
                 <div id="storageNow" class="muted"></div>

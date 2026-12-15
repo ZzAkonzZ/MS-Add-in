@@ -54,8 +54,6 @@ Office.onReady(async (info) => {
     $("btnFreeze").onclick = onFreezeClick;
     $("btnCheckProfile").onclick = checkProfile;
     $("btnSaveManual").onclick = saveManualProfile;
-    $("regSearch").oninput = renderRegistry;
-    $("btnRegCopy").onclick = copyRegistry;
 
     const supported = info.host === Office.HostType.Excel || info.host === Office.HostType.PowerPoint;
     if (!supported) {
@@ -298,7 +296,7 @@ async function renderStorageNow() {
         parts.push(`в этом документе: меток ${readBindings().length}, графиков ${readCharts().length}`);
     } catch (e) { /* вне Office */ }
     const reg = await registryLoad();
-    parts.push(`в реестре: отчётов ${Object.keys(reg.reports).length}, записей журнала ${reg.history.length}`);
+    parts.push(`записей в истории: ${reg.history.length}`);
     el.textContent = `${parts.join("; ")}.`;
 }
 
@@ -458,6 +456,7 @@ async function runDocument(write) {
         const counts = countBy(all, (b) => b.status);
         const parts = [];
         if (added) parts.push(`найдено новых меток: ${added}`);
+        if (S.skippedTables) parts.push(`таблиц пропущено: ${S.skippedTables} (метки в таблицах требуют PowerPoint с PowerPointApi 1.8)`);
         if (write) parts.push(`обновлено меток: ${written}`);
         if (write && charts.list.length) parts.push(`графиков: ${charts.written}`);
         if (removed) parts.push(`удалено связей с пропавшими местами: ${removed}`);
@@ -584,8 +583,8 @@ function readBindings() {
 }
 
 function saveBindings(list) {
-    const clean = list.map(({ id, kind, name, slideId, shapeId, template, last, by, at, seen }) =>
-        ({ id, kind, name, slideId, shapeId, template, last, by, at, seen }));
+    const clean = list.map(({ id, kind, name, slideId, shapeId, cell, template, last, by, at, seen }) =>
+        ({ id, kind, name, slideId, shapeId, cell, template, last, by, at, seen }));
     Office.context.document.settings.set(SETTINGS_BINDINGS, clean);
 }
 
@@ -797,6 +796,9 @@ const ExcelAdapter = {
  * PowerPoint: каждая метка — фигура с текстом (надпись, заголовок, фигура).
  * Шаблон с {{метками}} хранится в настройках документа, на слайде — уже подставленные значения.
  */
+/** Ключ привязки PowerPoint: фигура, а для таблицы — ещё и ячейка. */
+function bindKey(b) { return `${b.slideId}|${b.shapeId}${b.cell ? `|${b.cell[0]}|${b.cell[1]}` : ""}`; }
+
 const TEXT_SHAPES = new Set(["GeometricShape", "TextBox", "Placeholder", "Callout", "Freeform", "Unsupported"]);
 
 const PptAdapter = {
@@ -808,6 +810,7 @@ const PptAdapter = {
 
     async scan(bindings) {
         this._check();
+        const tablesOk = Office.context.requirements.isSetSupported("PowerPointApi", "1.8");
         return PowerPoint.run(async (context) => {
             const slides = context.presentation.slides;
             slides.load("items/id");
@@ -818,15 +821,25 @@ const PptAdapter = {
             });
             await context.sync();
 
-            const bound = new Set(bindings.map((b) => `${b.slideId}|${b.shapeId}`));
+            const bound = new Set(bindings.map(bindKey));
             const candidates = [];
+            const tables = [];
+            let skippedTables = 0;
             for (const slide of shapeLists) {
                 for (const sh of slide.shapes.items) {
+                    if (sh.type === "Table") {
+                        if (!tablesOk) { skippedTables++; continue; }
+                        const t = sh.getTable();
+                        t.load("values");
+                        tables.push({ slide, sh, t });
+                        continue;
+                    }
                     if (!TEXT_SHAPES.has(sh.type) || bound.has(`${slide.id}|${sh.id}`)) continue;
                     candidates.push({ slide, sh });
                 }
             }
             const texts = await loadTexts(context, candidates.map((c) => c.sh));
+            if (tables.length) await context.sync();
             let added = 0;
             candidates.forEach((c, i) => {
                 const t = texts[i];
@@ -834,6 +847,18 @@ const PptAdapter = {
                 bindings.push({ id: newId(), kind: "ppt", slideId: c.slide.id, shapeId: c.sh.id, template: t, last: undefined });
                 added++;
             });
+            // Ячейки таблиц PowerPoint (PowerPointApi 1.8): каждая ячейка с меткой — своя привязка
+            for (const { slide, sh, t } of tables) {
+                (t.values || []).forEach((row, r) => row.forEach((text, c) => {
+                    if (!PC.hasPlaceholders(text)) return;
+                    const b = { id: newId(), kind: "ppt", slideId: slide.id, shapeId: sh.id, cell: [r, c], template: text, last: undefined };
+                    if (bound.has(bindKey(b))) return;
+                    bindings.push(b);
+                    bound.add(bindKey(b));
+                    added++;
+                }));
+            }
+            S.skippedTables = skippedTables;
             return added;
         });
     },
@@ -853,19 +878,33 @@ const PptAdapter = {
             const alive = refs.filter(({ b, shape }) => {
                 b.exists = !shape.isNullObject;
                 if (b.exists) {
-                    b.where = `слайд ${slideNo.get(b.slideId) || "?"}, «${shape.name}»`;
-                    b.group = `Слайд ${slideNo.get(b.slideId) || "?"}`;
+                    const n = slideNo.get(b.slideId) || "?";
+                    b.where = `слайд ${n}, «${shape.name}»${b.cell ? ` [строка ${b.cell[0] + 1}, кол. ${b.cell[1] + 1}]` : ""}`;
+                    b.group = `Слайд ${n}`;
                 }
                 return b.exists;
             });
-            const texts = await loadTexts(context, alive.map((r) => r.shape));
-            alive.forEach(({ b }, i) => {
-                b.current = texts[i];
+            const plain = alive.filter(({ b }) => !b.cell);
+            const texts = await loadTexts(context, plain.map((r) => r.shape));
+            plain.forEach(({ b }, i) => { b.current = texts[i]; });
+            const cells = alive.filter(({ b }) => b.cell).map(({ b, shape }) => {
+                const cell = shape.getTable().getCellOrNullObject(b.cell[0], b.cell[1]);
+                cell.load("text");
+                return { b, cell };
+            });
+            if (cells.length) {
+                await context.sync();
+                for (const { b, cell } of cells) {
+                    if (cell.isNullObject) { b.exists = false; continue; }
+                    b.current = cell.text;
+                }
+            }
+            for (const { b } of alive) {
                 if (PC.hasPlaceholders(b.current) && b.current !== b.template && b.last !== undefined) {
                     b.template = b.current;
                     b.last = undefined;
                 }
-            });
+            }
         });
     },
 
@@ -874,7 +913,8 @@ const PptAdapter = {
         await PowerPoint.run(async (context) => {
             for (const b of list) {
                 const shape = context.presentation.slides.getItem(b.slideId).shapes.getItem(b.shapeId);
-                shape.textFrame.textRange.text = String(b.pending.value);
+                if (b.cell) shape.getTable().getCellOrNullObject(b.cell[0], b.cell[1]).text = String(b.pending.value);
+                else shape.textFrame.textRange.text = String(b.pending.value);
             }
             await context.sync();
         });
@@ -1025,7 +1065,7 @@ function onChartSeriesChange() {
         const cb = document.createElement("input");
         cb.type = "checkbox";
         cb.value = m;
-        cb.checked = true;
+        cb.checked = !/^am\s*2/i.test(m);
         cb.onchange = renderChartPreview;
         label.append(cb, document.createTextNode(` ${m}`));
         box.append(label);
@@ -1038,10 +1078,13 @@ function onChartSeriesChange() {
     renderChartPreview();
 }
 
-/** Progress.Total → «ПРОГРЕСС ОБЩИЙ (EPC)», Progress.ECU.EPC → «ПРОГРЕСС ECU EPC». */
+const LEVEL_TITLE = { OVERALL: "", E: "ENGINEERING", P: "PROCUREMENT", C: "CONSTRUCTION", COM: "COMMISSIONING" };
+/** Progress.Total.Overall → «ПРОГРЕСС ОБЩИЙ», Progress.ECU.C → «ПРОГРЕСС ECU · CONSTRUCTION». */
 function progressTitle(key) {
-    const rest = key.replace(/^Progress\./i, "");
-    return /^total$/i.test(rest) ? "ПРОГРЕСС ОБЩИЙ (EPC)" : `ПРОГРЕСС ${rest.replace(/\./g, " ")}`;
+    const [unit, level = "Overall"] = key.replace(/^Progress\./i, "").split(".");
+    const who = /^total$/i.test(unit) ? "ОБЩИЙ" : unit.toUpperCase();
+    const lv = LEVEL_TITLE[level.toUpperCase()] ?? level.toUpperCase();
+    return `ПРОГРЕСС ${who}${lv ? ` · ${lv}` : ""}`;
 }
 
 function chartFormFromPanel() {
@@ -1360,7 +1403,9 @@ function excelSheetName(base, existing) {
  * Инспектор: выделили надпись/ячейку/слайд с графиком → откуда цифра, что в базе, история, правка.
  * ===================================================================== */
 const MEASURE_RU = {
-    "plan early": "ранний план", "plan late": "поздний план", actual: "факт", forecast: "прогноз",
+    "plan early": "ранний план (Am3)", "plan late": "поздний план (Am3)", plan: "опер. план (Am3)",
+    "am2 plan early": "базовый ранний план (Am2)", "am2 plan late": "базовый поздний план (Am2)", "am2 plan": "ранний план (Am2)",
+    actual: "факт", forecast: "прогноз", parent: "входит в",
     total: "всего (объём по проекту)", variance: "отклонение: факт − ранний план", weekly: "прирост факта за неделю",
     pct: "% выполнения от всего", remaining: "остаток до конца", name: "наименование", uom: "единица измерения",
 };
@@ -1658,6 +1703,7 @@ async function registrySync(all, changes, now) {
 function slideOrder(g) { const m = /(\d+)/.exec(g || ""); return m ? Number(m[1]) : 1e9; }
 
 async function renderRegistry(regArg) {
+    if (!$("registryList")) return; // реестр в интерфейсе пока скрыт, история хранится для инспектора
     const reg = regArg && regArg.reports ? regArg : await registryLoad();
     const q = $("regSearch").value.trim().toLowerCase();
     const hit = (t) => !q || String(t || "").toLowerCase().includes(q);

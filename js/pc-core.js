@@ -88,7 +88,7 @@
     }
 
     /* ---------- Временные ряды (прогресс, физобъёмы) ---------- */
-    const DATE_HEADERS = /^(дата|date)$/i;
+    const DATE_HEADERS = /^(дата|date|fridays?|пятниц[аы])$/i;
     const SERIES_GROUP_HEADERS = /^(kq|код|код kq|key|ключ|показатель|объект|проект|project|дисциплина|discipline)$/i;
     const REPORT_DATE_NAMES = [/^(отч[её]тная[ _]?дата|report[ _]?date)$/i, /^(дата[ _]?актуализации|data[ _]?date)$/i];
     const ACTUAL_RE = /actual|факт/i;
@@ -141,10 +141,11 @@
         return measures.length ? { dateCol, groups, measures, attrs } : null;
     }
 
-    /* Лист-справочник рядов (Index): Sheet | Tag [| Name | UoM | Total] — метки не зависят от названий листов. */
+    /* Лист-справочник (Index): Sheet | Key (или Tag) [| Name | UoM | Total | Parent].
+     * Key — начало метки для листа: «Progress.ECU», «Qty.ECU.KQ-03-00». Метки не зависят от названий листов. */
     const INDEX_SHEET_HEADERS = /^(sheet|лист)$/i;
-    const INDEX_TAG_HEADERS = /^(tag|метка)$/i;
-    const INDEX_ATTRS = [[/^(name|наименование)$/i, "Name"], [/^(uom|ед|ед\.? ?изм\.?|unit)$/i, "UoM"]];
+    const INDEX_TAG_HEADERS = /^(key|tag|метка|ключ)$/i;
+    const INDEX_ATTRS = [[/^(name|наименование)$/i, "Name"], [/^(uom|ед|ед\.? ?изм\.?|unit)$/i, "UoM"], [/^(parent|в т\.? ?ч\.?|родитель)$/i, "Parent"]];
     const INDEX_TOTAL_HEADERS = /^(total|всего|итого)$/i;
 
     function readIndexSheet(sheet) {
@@ -166,6 +167,105 @@
             map.set(sh.toLowerCase(), { tag, attrs, total: tot && tot.t === "n" ? tot.v : null, totalZ: tot && tot.z });
         }
         return map;
+    }
+
+    /* Широкий лист КСП: строка блоков (Overall | Engineering | … или KQ) над строкой заголовков (Fridays | W/M | меры…).
+     * Каждый блок — отдельный ряд: <ключ листа>.<код блока>. */
+    const LEVEL_CODES = [[/^overall|^epc$|^общ/i, "Overall"], [/^eng|^проект/i, "E"], [/^proc|^закуп|^постав/i, "P"],
+        [/^constr|^стр|^смр/i, "C"], [/^comm|^пнр|^пуско/i, "COM"]];
+
+    function blockCode(label) {
+        const t = String(label).trim();
+        const hit = LEVEL_CODES.find(([re]) => re.test(t));
+        if (hit) return hit[1];
+        const kq = /\bKQ-[\w.-]+/i.exec(t);
+        return kq ? kq[0].toUpperCase() : t;
+    }
+
+    /** Название меры в метке: Am3 — текущий план (без приставки), без Am3 — базовый план Am2. */
+    function measureCode(header) {
+        const t = String(header).toLowerCase();
+        const am3 = /\bam\s*3\b|amendment\s*3|опер/.test(t);
+        if (FORECAST_RE.test(t)) return "Forecast";
+        if (ACTUAL_RE.test(t)) return am3 ? "Am3 Actual" : "Actual";
+        if (PLAN_RE.test(t)) {
+            const kind = EARLY_RE.test(t) ? "Plan Early" : LATE_RE.test(t) ? "Plan Late" : "Plan";
+            return am3 ? kind : `Am2 ${kind}`;
+        }
+        return String(header).trim();
+    }
+
+    /** Ключ листа без Index: «PRG ECU» → Progress.ECU, «PRG TOTAL» → Progress.Total, «ECU KQ-03-00» → Qty.ECU.KQ-03-00. */
+    function sheetKey(name) {
+        let m = /^(?:prg|progress|прогресс)\s+(.+)$/i.exec(name);
+        if (m) return `Progress.${/^total|общ/i.test(m[1]) ? "Total" : m[1].trim()}`;
+        m = /^(.+?)\s+(KQ-\S+)$/i.exec(name);
+        if (m) return `Qty.${m[1].trim()}.${m[2].toUpperCase()}`;
+        m = /^(?:qty|физ\S*)\s+(.+)$/i.exec(name);
+        if (m) return `Qty.${m[1].trim()}`;
+        return name;
+    }
+
+    function detectWideSheet(sheet) {
+        for (let h = 0; h < Math.min(6, sheet.rows.length); h++) {
+            const header = (sheet.rows[h] || []).map((c) => cellText(c));
+            const dateCol = header.findIndex((x) => DATE_HEADERS.test(x));
+            if (dateCol < 0) continue;
+            // строка блоков — ближайшая сверху непустая; объединённые ячейки протягиваем вправо
+            let blocks = null;
+            for (let b = h - 1; b >= 0 && !blocks; b--) {
+                const row = (sheet.rows[b] || []).map((c) => cellText(c));
+                if (row.some((x, c) => x && c !== dateCol && !/^\d+([.,]\d+)?$/.test(x))) blocks = row;
+            }
+            const cols = [];
+            let current = "";
+            header.forEach((x, c) => {
+                if (blocks && blocks[c] && !/^\d+([.,]\d+)?$/.test(blocks[c])) current = blocks[c];
+                if (!x || c === dateCol) return;
+                if (!isNumericColumn(sheet.rows.slice(h), c)) return;
+                cols.push({ c, block: current, measure: measureCode(x) });
+            });
+            if (!cols.length) return null;
+            // если есть только «Am3 Actual» — это и есть факт
+            const byBlock = new Map();
+            for (const col of cols) { if (!byBlock.has(col.block)) byBlock.set(col.block, []); byBlock.get(col.block).push(col); }
+            for (const list of byBlock.values()) {
+                if (!list.some((x) => x.measure === "Actual")) { const a = list.find((x) => x.measure === "Am3 Actual"); if (a) a.measure = "Actual"; }
+            }
+            return { headerRow: h, dateCol, cols };
+        }
+        return null;
+    }
+
+    function readWide(sheet, spec, out, index) {
+        const map = index.get(sheet.name.toLowerCase());
+        const base = map ? map.tag : sheetKey(sheet.name);
+        const blocks = [...new Set(spec.cols.map((x) => x.block))];
+        let made = 0;
+        for (const block of blocks) {
+            const k = block ? `${base}.${blockCode(block)}` : base;
+            const cols = spec.cols.filter((x) => x.block === block);
+            const attrs = { ...(map ? map.attrs : {}) };
+            if (block) attrs.Name = `${attrs.Name ? `${attrs.Name} · ` : ""}${block}`;
+            const s = { key: k, sheet: sheet.name, measures: [...new Set(cols.map((x) => x.measure))], attrs,
+                total: !block && map ? map.total : null, z: {}, byDate: new Map() };
+            for (let r = spec.headerRow + 1; r < sheet.rows.length; r++) {
+                const row = sheet.rows[r] || [];
+                const d = toSerial(row[spec.dateCol]);
+                if (d === null) continue;
+                const point = {};
+                for (const col of cols) {
+                    const cell = row[col.c];
+                    if (!cell || cell.t !== "n") continue;
+                    point[col.measure] = cell.v;
+                    if (!s.z[col.measure] && cell.z && !/^general$/i.test(cell.z)) s.z[col.measure] = cell.z;
+                }
+                s.byDate.set(d, point);
+            }
+            out.set(k.toLowerCase(), s);
+            made++;
+        }
+        return made;
     }
 
     function readSeries(sheet, spec, out, mapping) {
@@ -226,12 +326,13 @@
 
     /** Какие меры ряда — план ранний/поздний, факт, прогноз. */
     function roles(series) {
-        const plans = series.measures.filter((m) => PLAN_RE.test(m) && !FORECAST_RE.test(m));
+        let plans = series.measures.filter((m) => PLAN_RE.test(m) && !FORECAST_RE.test(m) && !/^am\s*2/i.test(m));
+        if (!plans.length) plans = series.measures.filter((m) => PLAN_RE.test(m) && !FORECAST_RE.test(m));
         plans.sort((a, b) => (EARLY_RE.test(b) ? 1 : 0) - (EARLY_RE.test(a) ? 1 : 0));
         return {
             plan: plans[0] || null,
             planLate: plans.find((m) => LATE_RE.test(m)) || null,
-            actual: findMeasure(series, ACTUAL_RE),
+            actual: series.measures.includes("Actual") ? "Actual" : findMeasure(series, ACTUAL_RE),
             forecast: findMeasure(series, FORECAST_RE),
         };
     }
@@ -400,6 +501,12 @@
         }
         for (const sheet of book.sheets) {
             if (indexSheets.has(sheet)) continue;
+            const wide = detectWideSheet(sheet);
+            if (wide && (wide.headerRow > 0 || index.has(sheet.name.toLowerCase()) || sheetKey(sheet.name) !== sheet.name)) {
+                const made = readWide(sheet, wide, rawSeries, index);
+                tables.push({ sheet: sheet.name, rows: made, columns: [...new Set(wide.cols.map((x) => x.measure))], kind: "series" });
+                continue;
+            }
             const spec = detectSeriesSheet(sheet);
             if (spec) {
                 const before = rawSeries.size;
